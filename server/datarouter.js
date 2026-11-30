@@ -111,6 +111,39 @@ router.get("/data/wrestler", authInternal, async (request, response) => {
 	response.end();
 });
 
+router.post("/data/wrestlerget", authInternal, async (request, response) => {
+	try {
+		const body = request.body || {};
+		const select = Array.isArray(body.select)
+			? body.select
+			: (typeof body.select === "string" ? body.select.split(",") : null);
+
+		const filter = {
+			id: body.id,
+			ids: body.ids || null,
+			name: body.name,
+			teams: body.teams || null,
+			teamName: body.teamName,
+			teamPartial: body.teamPartial,
+			state: body.state,
+			lastWeightClass: body.lastWeightClass,
+			wrestledSince: body.wrestledSince,
+			sqlId: body.sqlId,
+			sqlIds: body.sqlIds || null,
+			select: select,
+			ratingSort: body.ratingSort === true || body.ratingSort === "true",
+			createdSince: body.createdSince
+		};
+
+		const results = await data.wrestlerGet(filter);
+		response.status(results.status).json(results.error ? { error: results.error } : results.data);
+		response.end();
+	}
+	catch (error) {
+		response.status(570).json({ error: error.message });
+	}
+});
+
 router.post("/data/wrestler", authInternal, async (request, response) => {
 	const results = await data.wrestlerSave(request.body.wrestler);
 
@@ -779,6 +812,30 @@ router.get("/data/wrestlerevent", authInternal, async (request, response) => {
 	}
 });
 
+router.post("/data/wrestlereventget", authInternal, async (request, response) => {
+	try {
+		const body = request.body || {};
+		const results = await data.wrestlerEventGet({
+			id: body.id,
+			ids: body.ids || null,
+			wrestlerId: body.wrestlerId,
+			wrestlerSqlId: body.wrestlerSqlId !== undefined && body.wrestlerSqlId !== null ? parseInt(body.wrestlerSqlId, 10) : null,
+			sqlId: body.sqlId !== undefined && body.sqlId !== null ? parseInt(body.sqlId, 10) : null,
+			systemId: body.systemId,
+			wrestlerIds: body.wrestlerIds || null,
+			team: body.team,
+			startDate: body.startDate,
+			endDate: body.endDate
+		});
+
+		response.status(results.status).json(results.error ? { error: results.error } : results.data);
+		response.end();
+	}
+	catch (error) {
+		response.status(570).json({ error: error.message });
+	}
+});
+
 router.post("/data/wrestlerevent", authInternal, async (request, response) => {
 	try {
 		const results = await data.wrestlerEventSave(request.body.wrestlerEvent);
@@ -835,6 +892,25 @@ router.get("/data/wrestlerrating", authInternal, async (request, response) => {
 		wrestlerIds: request.query.wrestlerids ? JSON.parse(request.query.wrestlerids) : null
 	});
 	response.status(results.status || 200).send(results.error ? { error: results.error } : results.data);
+		response.end();
+	}
+	catch (error) {
+		response.status(570).json({ error: error.message });
+	}
+});
+
+router.post("/data/wrestlerratingget", authInternal, async (request, response) => {
+	try {
+		const body = request.body || {};
+		const results = await data.wrestlerRatingGet({
+			id: body.id,
+			ids: body.ids || null,
+			wrestlerId: body.wrestlerId,
+			wrestlerSqlId: body.wrestlerSqlId !== undefined && body.wrestlerSqlId !== null ? parseInt(body.wrestlerSqlId, 10) : null,
+			wrestlerIds: body.wrestlerIds || null
+		});
+
+		response.status(results.status || 200).json(results.error ? { error: results.error } : results.data);
 		response.end();
 	}
 	catch (error) {

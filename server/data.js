@@ -263,6 +263,9 @@ const dataFunctionsObject = {
 			const searchTeam = userFilter.teamName.toLowerCase();
 			filter["searchTeams"] = searchTeam;
 		}
+		if (userFilter.teams && userFilter.teams.length > 0) {
+			filter["searchTeams"] = { $in: userFilter.teams.map(team => String(team).toLowerCase()) };
+		}
 		if (userFilter.state) {
 			filter.states = userFilter.state.toUpperCase();
 		}

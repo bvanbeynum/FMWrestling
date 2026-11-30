@@ -4598,10 +4598,10 @@ Instructions for response:
 				}
 			}
 
-			// 5. Load Schools & Past Week Events
+			// 5. Load Schools & Past Week Dual Events
 			const [schoolsResponse, weekEventsResponse] = await Promise.all([
 				client.get(`${serverPath}/data/school`),
-				client.get(`${serverPath}/data/event?startdate=${formatIsoDateOnly(sevenDaysBeforeStart)}&enddate=${formatIsoDateOnly(todayEnd)}`)
+				client.get(`${serverPath}/data/event?eventtype=Dual&startdate=${formatIsoDateOnly(sevenDaysBeforeStart)}&enddate=${todayEnd.toISOString()}`)
 			]);
 
 			const allSchools = schoolsResponse.body?.schools || [];
@@ -4733,20 +4733,29 @@ Instructions for response:
 				}
 			}
 
-			const weekEvents = rawPastEvents.filter(eventRecord => {
-				if (!eventRecord.date) return false;
-				const eventTime = new Date(eventRecord.date);
-				return eventTime >= sixDaysBeforeStart && eventTime <= todayEnd;
-			});
-
-			// 8. Fetch Fort Mill Wrestler Ratings History for Breakout Calculation
+			// 8. Fetch Validated SC 5A Wrestlers, Their Weekly WrestlerEvents, and Active Rating History
+			const fiveATeamLookupNames = Object.keys(fiveASchoolByLookupName);
+			const wrestlerById = {};
+			const validatedScWrestlerIds = [];
 			const ratingHistoryByWrestler = {};
-			try {
-				const fortMillWrestlersResponse = await client.get(`${serverPath}/data/wrestler?teamname=${encodeURIComponent("Fort Mill")}`);
-				const fortMillWrestlers = fortMillWrestlersResponse.body?.wrestlers || [];
-				const fortMillWrestlerIds = fortMillWrestlers.map(wrestlerRecord => wrestlerRecord.id).filter(Boolean);
 
-				for (const wrestlerRecord of fortMillWrestlers) {
+			if (fiveATeamLookupNames.length > 0) {
+				const scFiveAWrestlersResponse = await client
+					.post(`${serverPath}/data/wrestlerget`)
+					.send({
+						state: "SC",
+						teams: fiveATeamLookupNames,
+						select: ["sqlId", "name", "rating", "searchTeams", "ratingHistory"]
+					});
+
+				const scFiveAWrestlers = scFiveAWrestlersResponse.body?.wrestlers || [];
+				for (const wrestlerRecord of scFiveAWrestlers) {
+					const wrestlerIdStr = wrestlerRecord.id ? String(wrestlerRecord.id) : null;
+					if (wrestlerIdStr) {
+						wrestlerById[wrestlerIdStr] = wrestlerRecord;
+						validatedScWrestlerIds.push(wrestlerIdStr);
+					}
+
 					if (Array.isArray(wrestlerRecord.ratingHistory) && wrestlerRecord.ratingHistory.length > 0) {
 						const sortedHistory = [...wrestlerRecord.ratingHistory].sort(
 							(firstItem, secondItem) => new Date(secondItem.periodEndDate) - new Date(firstItem.periodEndDate)
@@ -4754,16 +4763,45 @@ Instructions for response:
 						if (wrestlerRecord.sqlId) {
 							ratingHistoryByWrestler[String(wrestlerRecord.sqlId)] = sortedHistory;
 						}
-						if (wrestlerRecord.id) {
-							ratingHistoryByWrestler[String(wrestlerRecord.id)] = sortedHistory;
+						if (wrestlerIdStr) {
+							ratingHistoryByWrestler[wrestlerIdStr] = sortedHistory;
 						}
 					}
 				}
+			}
 
-				if (fortMillWrestlerIds.length > 0) {
-					const ratingsResponse = await client.get(
-						`${serverPath}/data/wrestlerrating?wrestlerids=${encodeURIComponent(JSON.stringify(fortMillWrestlerIds))}`
-					);
+			let weekWrestlerEvents = [];
+			if (validatedScWrestlerIds.length > 0) {
+				const weekWrestlerEventsResponse = await client
+					.post(`${serverPath}/data/wrestlereventget`)
+					.send({
+						startDate: sixDaysBeforeStart.toISOString(),
+						endDate: todayEnd.toISOString(),
+						wrestlerIds: validatedScWrestlerIds
+					});
+
+				weekWrestlerEvents = (weekWrestlerEventsResponse.body?.wrestlerEvents || []).filter(eventRecord => {
+					if (!eventRecord.date) return false;
+					const eventTime = new Date(eventRecord.date);
+					return eventTime >= sixDaysBeforeStart && eventTime <= todayEnd;
+				});
+			}
+
+			const activeWrestlerIdSet = new Set();
+			for (const wrestlerEventRecord of weekWrestlerEvents) {
+				const teamLower = (wrestlerEventRecord.searchTeam || wrestlerEventRecord.team || "").toLowerCase().trim();
+				if (!teamLower || !fiveASchoolByLookupName[teamLower]) continue;
+				if (wrestlerEventRecord.wrestlerId) {
+					activeWrestlerIdSet.add(String(wrestlerEventRecord.wrestlerId));
+				}
+			}
+
+			const activeWrestlerIds = [...activeWrestlerIdSet];
+			if (activeWrestlerIds.length > 0) {
+				try {
+					const ratingsResponse = await client
+						.post(`${serverPath}/data/wrestlerratingget`)
+						.send({ wrestlerIds: activeWrestlerIds });
 					const fetchedRatings = ratingsResponse.body?.wrestlerRatings || [];
 					const groupedRatings = {};
 					for (const ratingItem of fetchedRatings) {
@@ -4782,111 +4820,92 @@ Instructions for response:
 						ratingsGroup.sort((firstItem, secondItem) => new Date(secondItem.periodEndDate) - new Date(firstItem.periodEndDate));
 						ratingHistoryByWrestler[wrestlerKey] = ratingsGroup;
 					}
+				} catch (ratingHistoryError) {
+					console.warn("Error loading wrestler rating history in weeklyEmailLoad:", ratingHistoryError.message);
 				}
-			} catch (ratingHistoryError) {
-				console.warn("Error loading Fort Mill rating history in weeklyEmailLoad:", ratingHistoryError.message);
 			}
 
-			// 9. Build EventRatings Records (using match.divisionConvert directly)
+			// 9. Build EventRatings Records from Validated SC 5A WrestlerEvents (using match.divisionConvert directly)
 			const allEventRatingEntries = [];
-			const weekEventSchools = [];
 
-			for (const eventRecord of weekEvents) {
-				const eventIdentifier = eventRecord.sqlId || String(eventRecord.id || eventRecord._id);
-				const eventMatches = eventRecord.matches || [];
+			for (const wrestlerEventRecord of weekWrestlerEvents) {
+				const teamLower = (wrestlerEventRecord.searchTeam || wrestlerEventRecord.team || "").toLowerCase().trim();
+				const matchedSchool = fiveASchoolByLookupName[teamLower];
+				if (!matchedSchool) continue;
 
-				const participatingFiveASchools = new Map();
-				for (const matchItem of eventMatches) {
-					for (const wrestlerItem of matchItem.wrestlers || []) {
-						const teamLower = (wrestlerItem.team || "").toLowerCase().trim();
-						if (teamLower && fiveASchoolByLookupName[teamLower]) {
-							const matchedSchool = fiveASchoolByLookupName[teamLower];
-							const schoolTeamKey = `${matchedSchool.schoolId}|${teamLower}`;
-							if (!participatingFiveASchools.has(schoolTeamKey)) {
-								participatingFiveASchools.set(schoolTeamKey, {
-									eventId: eventIdentifier,
-									eventDate: eventRecord.date,
-									eventName: eventRecord.name,
-									schoolId: matchedSchool.schoolId,
-									schoolName: matchedSchool.schoolName,
-									region: matchedSchool.region,
-									eventSchoolName: wrestlerItem.team.trim()
-								});
-							}
-						}
+				const wrestlerRecord = wrestlerById[String(wrestlerEventRecord.wrestlerId)] || {};
+				const eventIdentifier = wrestlerEventRecord.sqlId || String(wrestlerEventRecord.systemId || wrestlerEventRecord.id || wrestlerEventRecord._id);
+				const resolvedWrestlerId = wrestlerEventRecord.wrestlerId || wrestlerRecord.id || null;
+				const resolvedWrestlerSqlId = wrestlerEventRecord.wrestlerSqlId !== undefined && wrestlerEventRecord.wrestlerSqlId !== null
+					? wrestlerEventRecord.wrestlerSqlId
+					: (wrestlerRecord.sqlId !== undefined ? wrestlerRecord.sqlId : null);
+				const wrestlerName = wrestlerRecord.name || "";
+				const wrestlerKey = String(resolvedWrestlerSqlId || resolvedWrestlerId || wrestlerName || "");
+
+				let resolvedRating = wrestlerRecord.rating !== undefined && wrestlerRecord.rating !== null ? Number(wrestlerRecord.rating) : null;
+				let resolvedPeriodEndDate = wrestlerEventRecord.date;
+
+				const wrestlerHistory = (resolvedWrestlerSqlId !== null && resolvedWrestlerSqlId !== undefined && ratingHistoryByWrestler[String(resolvedWrestlerSqlId)])
+					|| (resolvedWrestlerId && ratingHistoryByWrestler[String(resolvedWrestlerId)]);
+				if (wrestlerHistory && wrestlerHistory.length > 0) {
+					const eventTimestamp = new Date(wrestlerEventRecord.date).getTime();
+					const matchingPeriodEntry = wrestlerHistory.find(historyEntry => {
+						const periodEndTimestamp = new Date(historyEntry.periodEndDate).getTime();
+						const periodStartTimestamp = periodEndTimestamp - 6 * 24 * 60 * 60 * 1000;
+						return eventTimestamp >= periodStartTimestamp && eventTimestamp <= periodEndTimestamp;
+					});
+					if (matchingPeriodEntry) {
+						resolvedRating = Number(matchingPeriodEntry.rating);
+						resolvedPeriodEndDate = matchingPeriodEntry.periodEndDate;
 					}
 				}
 
-				if (participatingFiveASchools.size === 0) {
-					continue;
-				}
-
-				for (const schoolParticipation of participatingFiveASchools.values()) {
-					weekEventSchools.push(schoolParticipation);
-				}
-
+				const eventMatches = wrestlerEventRecord.matches || [];
 				for (let matchIndex = 0; matchIndex < eventMatches.length; matchIndex++) {
 					const matchItem = eventMatches[matchIndex];
-					const matchKey = matchItem.matchSqlId ? String(matchItem.matchSqlId) : `${eventIdentifier}_${matchIndex}`;
-					const divisionConverted = matchItem.divisionConvert || matchItem.division || "Varsity";
-					const matchWrestlers = matchItem.wrestlers || [];
+					const divisionConverted = matchItem.divisionConvert || matchItem.division || wrestlerEventRecord.division || "Varsity";
+					const weightClass = (matchItem.weightClass || wrestlerEventRecord.weightClass || "").replace(/lbs/i, "").trim();
+					const roundName = matchItem.round || "";
+					const winType = matchItem.winType || "";
+					const opponentName = matchItem.vs || "";
+					const opponentTeam = matchItem.vsTeam || "";
+					const opponentRating = matchItem.vsRating !== undefined && matchItem.vsRating !== null ? Number(matchItem.vsRating) : null;
+					const opponentKey = String(matchItem.vsSqlId || opponentName || "");
+					const isWinner = Boolean(matchItem.isWinner);
 
-					for (const wrestlerItem of matchWrestlers) {
-						const teamLower = (wrestlerItem.team || "").toLowerCase().trim();
-						const matchedSchool = fiveASchoolByLookupName[teamLower];
-						if (!matchedSchool) continue;
+					const winnerKeyForMatch = isWinner ? wrestlerKey : opponentKey;
+					const loserKeyForMatch = isWinner ? opponentKey : wrestlerKey;
+					const sortFallback = matchItem.sort !== undefined && matchItem.sort !== null ? matchItem.sort : matchIndex;
+					const matchKey = matchItem.sqlId
+						? String(matchItem.sqlId)
+						: `${eventIdentifier}|${weightClass}|${roundName || sortFallback}|${winnerKeyForMatch}|${loserKeyForMatch}`;
 
-						const opponentWrestler = matchWrestlers.find(candidate => candidate !== wrestlerItem) || null;
-						const wrestlerKey = String(wrestlerItem.wrestlerSqlId || wrestlerItem.wrestlerId || wrestlerItem.name || "");
-
-						let resolvedRating = wrestlerItem.rating !== undefined && wrestlerItem.rating !== null ? Number(wrestlerItem.rating) : null;
-						let resolvedPeriodEndDate = eventRecord.date;
-
-						const wrestlerHistory = ratingHistoryByWrestler[wrestlerKey];
-						if (wrestlerHistory && wrestlerHistory.length > 0) {
-							const eventTimestamp = new Date(eventRecord.date).getTime();
-							const matchingPeriodEntry = wrestlerHistory.find(historyEntry => {
-								const periodEndTimestamp = new Date(historyEntry.periodEndDate).getTime();
-								const periodStartTimestamp = periodEndTimestamp - 6 * 24 * 60 * 60 * 1000;
-								return eventTimestamp >= periodStartTimestamp && eventTimestamp <= periodEndTimestamp;
-							});
-							if (matchingPeriodEntry) {
-								resolvedRating = Number(matchingPeriodEntry.rating);
-								resolvedPeriodEndDate = matchingPeriodEntry.periodEndDate;
-							}
-						}
-
-						allEventRatingEntries.push({
-							eventId: eventIdentifier,
-							eventDate: eventRecord.date,
-							eventName: eventRecord.name || "",
-							schoolId: matchedSchool.schoolId,
-							schoolName: matchedSchool.schoolName,
-							region: matchedSchool.region,
-							isFortMill: matchedSchool.schoolId === fortMillSchoolId || /^fort mill$/i.test(matchedSchool.schoolName),
-							matchKey: matchKey,
-							division: divisionConverted,
-							weightClass: (matchItem.weightClass || "").replace(/lbs/i, "").trim(),
-							roundName: matchItem.roundName || "",
-							winType: matchItem.winType || "",
-							wrestlerName: wrestlerItem.name || "",
-							wrestlerId: wrestlerItem.wrestlerId || null,
-							wrestlerSqlId: wrestlerItem.wrestlerSqlId || null,
-							wrestlerKey: wrestlerKey,
-							teamName: wrestlerItem.team || "",
-							isWinner: Boolean(wrestlerItem.isWinner),
-							rating: resolvedRating,
-							periodEndDate: resolvedPeriodEndDate,
-							opponentName: opponentWrestler ? (opponentWrestler.name || "") : "",
-							opponentTeam: opponentWrestler ? (opponentWrestler.team || "") : "",
-							opponentRating: opponentWrestler && opponentWrestler.rating !== undefined && opponentWrestler.rating !== null
-								? Number(opponentWrestler.rating)
-								: null,
-							opponentKey: opponentWrestler
-								? String(opponentWrestler.wrestlerSqlId || opponentWrestler.wrestlerId || opponentWrestler.name || "")
-								: ""
-						});
-					}
+					allEventRatingEntries.push({
+						eventId: eventIdentifier,
+						eventDate: wrestlerEventRecord.date,
+						eventName: wrestlerEventRecord.name || "",
+						schoolId: matchedSchool.schoolId,
+						schoolName: matchedSchool.schoolName,
+						region: matchedSchool.region,
+						isFortMill: matchedSchool.schoolId === fortMillSchoolId || /^fort mill$/i.test(matchedSchool.schoolName),
+						matchKey: matchKey,
+						division: divisionConverted,
+						weightClass: weightClass,
+						roundName: roundName,
+						winType: winType,
+						wrestlerName: wrestlerName,
+						wrestlerId: resolvedWrestlerId,
+						wrestlerSqlId: resolvedWrestlerSqlId,
+						wrestlerKey: wrestlerKey,
+						teamName: wrestlerEventRecord.team || "",
+						isWinner: isWinner,
+						rating: resolvedRating,
+						periodEndDate: resolvedPeriodEndDate,
+						opponentName: opponentName,
+						opponentTeam: opponentTeam,
+						opponentRating: opponentRating,
+						opponentKey: opponentKey
+					});
 				}
 			}
 
