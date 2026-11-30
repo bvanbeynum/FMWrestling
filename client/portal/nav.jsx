@@ -18,7 +18,7 @@ const Nav = props => {
 		else if (/(opponentlive|opponentreport|opponentplan|opponent)/i.test(window.location)) {
 			setSubExpanded("opponent");
 		}
-		else if (/(team|dualreport|teamweightclass|teamleaderboard)/i.test(window.location)) {
+		else if (/(team|dualreport|teamweightclass|teamleaderboard|tournamentlineup)/i.test(window.location)) {
 			setSubExpanded("team");
 		}
 		else if (/(parentemail|aiemail|weeklyemail)/i.test(window.location)) {
@@ -115,6 +115,10 @@ const Nav = props => {
 
 			<li role="button" onClick={ () => window.location = "/portal/teamleaderboard.html" } className={`button sub ${ subExpanded === "team" ? "active" : "" }`} aria-label="Leaderboard">
 				<span>Leaderboard</span>
+			</li>
+
+			<li role="button" onClick={ () => window.location = "/portal/tournamentlineup.html" } className={`button sub ${ subExpanded === "team" ? "active" : "" }`} aria-label="Tournament Lineup">
+				<span>Tournament Lineup</span>
 			</li>
 
 			</>

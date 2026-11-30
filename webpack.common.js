@@ -20,6 +20,7 @@ export default {
 		dualreport: "./client/portal/dualreport.jsx",
 		teamweightclass: "./client/portal/teamweightclass.jsx",
 		teamleaderboard: "./client/portal/teamleaderboard.jsx",
+		tournamentlineup: "./client/portal/tournamentlineup.jsx",
 		parentemail: "./client/portal/parentemail.jsx",
 		aiemail: "./client/portal/aiemail.jsx",
 		weeklyemail: "./client/portal/weeklyemail.jsx",
@@ -138,6 +139,16 @@ export default {
 				viewport: "width=device-width, initial-scale=1"
 			},
 			chunks: [ "teamleaderboard" ],
+			templateContent: "<html><body><div id='root'></div></body></html>"
+		}),
+		new HtmlWebpackPlugin({ 
+			filename: "./portal/tournamentlineup.html",
+			title: "Fort Mill Wrestling - Tournament Lineup",
+			favicon: "./client/media/favicon.ico",
+			meta: {
+				viewport: "width=device-width, initial-scale=1"
+			},
+			chunks: [ "tournamentlineup" ],
 			templateContent: "<html><body><div id='root'></div></body></html>"
 		}),
 		new HtmlWebpackPlugin({ 

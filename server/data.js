@@ -287,6 +287,9 @@ const dataFunctionsObject = {
 		if (userFilter.createdSince) {
 			filter.created = { $gte: new Date(userFilter.createdSince) };
 		}
+		if (userFilter.minRating !== undefined && userFilter.minRating !== null && userFilter.minRating !== "" && !isNaN(Number(userFilter.minRating))) {
+			filter.rating = { $gt: Number(userFilter.minRating) };
+		}
 		if (userFilter.ratingSort) {
 			sort = { rating: -1 };
 			limit = 20;

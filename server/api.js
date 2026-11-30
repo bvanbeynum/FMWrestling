@@ -3301,6 +3301,358 @@ Return the matches as an array, [{ lookup: String, matchId: String }] where the 
 		return output;
 	},
 
+	tournamentLineupLoad: async (serverPath) => {
+		const WEIGHT_CLASSES = ["106", "113", "120", "126", "132", "138", "144", "150", "157", "165", "175", "190", "215", "285"];
+		const ORDINALS = ["", "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th"];
+		const extractStandardWeightClass = (rawWeightClass) => {
+			if (!rawWeightClass) return null;
+			const weightMatch = rawWeightClass.toString().match(/(?:^|\D)(106|113|120|126|132|138|144|150|157|165|175|190|215|285)(?:\D|$)/);
+			return weightMatch ? weightMatch[1] : null;
+		};
+
+		// --- Current Season & Two-Season Roster Window ---
+		const todayDate = new Date();
+		const startYear = todayDate.getMonth() >= 8 ? todayDate.getFullYear() : todayDate.getFullYear() - 1;
+		const endYear = startYear + 1;
+		const seasonName = `${startYear.toString().slice(-2)}-${endYear.toString().slice(-2)}`;
+		const seasonStartWindow = new Date(`${startYear}-11-01T00:00:00`);
+		const seasonEndWindow = new Date(`${endYear}-03-01T23:59:59`);
+		const rosterCutoffWindow = new Date(`${startYear - 1}-11-01T00:00:00`);
+
+		const output = { data: { seasonName, wrestlers: [], autoFillLineup: {} } };
+		WEIGHT_CLASSES.forEach((weightClass) => {
+			output.data.autoFillLineup[weightClass] = "";
+		});
+
+		try {
+			// --- Fetch Fort Mill Wrestlers Active This Season or Last Season ---
+			const wrestlerResponse = await client.get(`${ serverPath }/data/wrestler?teamname=${ encodeURIComponent("Fort Mill") }&state=SC`);
+			const fetchedWrestlers = wrestlerResponse.body.wrestlers || [];
+
+			const eligibleWrestlers = fetchedWrestlers.filter((wrestlerItem) =>
+				wrestlerItem.lastEvent && wrestlerItem.lastEvent.date && new Date(wrestlerItem.lastEvent.date) >= rosterCutoffWindow
+			);
+
+			const wrestlerIdentifiers = eligibleWrestlers.map((wrestlerItem) => wrestlerItem.id);
+			if (wrestlerIdentifiers.length === 0) {
+				output.status = 200;
+				return output;
+			}
+
+			// --- Parallel Fetch: Career Events, >1900 Opponents, Active Parent Emails (Grade Fallback) ---
+			const [wrestlerEventsResponse, highRatedResponse, parentEmailResponse] = await Promise.all([
+				client.post(`${ serverPath }/data/wrestlereventget`).send({ wrestlerIds: wrestlerIdentifiers }),
+				client.get(`${ serverPath }/data/wrestler?minrating=1900&select=sqlId,rating`),
+				client.get(`${ serverPath }/data/parentemail?status=active`).catch(() => ({ body: { parentEmails: [] } }))
+			]);
+
+			const rawWrestlerEvents = wrestlerEventsResponse.body.wrestlerEvents || [];
+			const highRatedOpponents = {};
+			(highRatedResponse.body.wrestlers || []).forEach((opponentItem) => {
+				if (opponentItem.sqlId && Number(opponentItem.rating) > 1900) {
+					highRatedOpponents[opponentItem.sqlId] = Number(opponentItem.rating);
+				}
+			});
+
+			const parentGradeByName = {};
+			(parentEmailResponse.body.parentEmails || []).forEach((parentRecord) => {
+				(parentRecord.wrestlers || []).forEach((childItem) => {
+					const normalizedChildName = (childItem.name || "").trim().toLowerCase();
+					const childGrade = childItem.grade ? String(childItem.grade).trim() : "";
+					if (normalizedChildName && childGrade && !parentGradeByName[normalizedChildName]) {
+						parentGradeByName[normalizedChildName] = childGrade;
+					}
+				});
+			});
+
+			// --- Group Career Events by Wrestler ID ---
+			const eventsByWrestlerId = {};
+			rawWrestlerEvents.forEach((eventItem) => {
+				const targetWrestlerId = String(eventItem.wrestlerId || "");
+				if (!eventsByWrestlerId[targetWrestlerId]) {
+					eventsByWrestlerId[targetWrestlerId] = [];
+				}
+				eventsByWrestlerId[targetWrestlerId].push(eventItem);
+			});
+
+			// --- Build Seeding Profiles & Current-Season Varsity Weight Class Points ---
+			const profiles = eligibleWrestlers.map((wrestlerItem) => {
+				const wrestlerId = String(wrestlerItem.id);
+				const wrestlerName = (wrestlerItem.name || "").trim() || "Unknown Wrestler";
+
+				// Grade normalization (wrestlers.grade with parentemails fallback)
+				const rawGrade = (wrestlerItem.grade && String(wrestlerItem.grade).trim())
+					|| parentGradeByName[wrestlerName.toLowerCase()]
+					|| "";
+				let formattedGrade = "—";
+				if (rawGrade) {
+					if (/redshirt/i.test(rawGrade)) {
+						formattedGrade = rawGrade;
+					} else if (/^9(th)?$|freshman/i.test(rawGrade)) {
+						formattedGrade = "9th";
+					} else if (/^10(th)?$|sophomore/i.test(rawGrade)) {
+						formattedGrade = "10th";
+					} else if (/^11(th)?$|junior/i.test(rawGrade)) {
+						formattedGrade = "11th";
+					} else if (/^12(th)?$|senior/i.test(rawGrade)) {
+						formattedGrade = "12th";
+					} else if (/^(6|7|8)(th)?$/i.test(rawGrade)) {
+						const gradeNumber = rawGrade.match(/\d+/)?.[0];
+						formattedGrade = gradeNumber ? `${gradeNumber}th` : rawGrade;
+					} else {
+						formattedGrade = rawGrade;
+					}
+				}
+
+				let careerWins = 0;
+				let careerLosses = 0;
+				const stateQualifierYearsSet = new Set();
+				const statePlacementsByYear = {};
+				const tournamentPlacements = [];
+				const notableWins = [];
+				const seasonWeightStats = {};
+
+				const wrestlerEvents = eventsByWrestlerId[wrestlerId] || [];
+				wrestlerEvents.forEach((eventItem) => {
+					if (!eventItem || !eventItem.date) return;
+
+					let eventDate = null;
+					const isoDateMatch = eventItem.date.toString().trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+					if (isoDateMatch) {
+						eventDate = new Date(parseInt(isoDateMatch[1], 10), parseInt(isoDateMatch[2], 10) - 1, parseInt(isoDateMatch[3], 10), 12, 0, 0);
+					} else {
+						eventDate = new Date(eventItem.date);
+					}
+					if (!eventDate || isNaN(eventDate.getTime())) return;
+
+					const eventMatches = Array.isArray(eventItem.matches) ? eventItem.matches : [];
+					if (eventMatches.length === 0) return;
+
+					// Varsity event check: solely based on divisionConvert on one of the matches
+					const firstMatchWithDivisionConvert = eventMatches.find((matchItem) => matchItem && matchItem.divisionConvert);
+					const eventDivision = firstMatchWithDivisionConvert ? String(firstMatchWithDivisionConvert.divisionConvert).trim() : "";
+					const isVarsityEvent = eventDivision === "Varsity";
+
+					// State Championship event check (inline)
+					const eventName = String(eventItem.name || "").trim();
+					const eventYear = eventDate.getFullYear();
+					const eventMonth = eventDate.getMonth();
+					const eventDay = eventDate.getDate();
+					const isPostseasonWindow = eventMonth === 1 || (eventMonth === 2 && eventDay <= 15);
+					const isStateName = /schsl.*state|state\s+(championship|tournament)/i.test(eventName);
+					const isExcludedStateName = /upper\s*state|lower\s*state|region|area|sectional|qualifier|rookie|scywa|scusa|usa\s*wrestling|ncway|body\s*armor|middle\s*school|\bms\b|\bjv\b|girls|women|youth|\d+u\b/i.test(eventName);
+					const isGirlsOrYouthDivision = ["Girls", "JV", "Middle School"].includes(eventDivision)
+						|| /girls|women|jv|ms|middle|\d+u/i.test(String(eventItem.division || ""));
+					const isStateChampionship = isPostseasonWindow && isStateName && !isExcludedStateName && !isGirlsOrYouthDivision;
+
+					const isInCurrentSeason = eventDate >= seasonStartWindow && eventDate <= seasonEndWindow;
+					const isDual = String(eventItem.eventSystem || "").trim().toLowerCase() === "wrestlingportal";
+					const isCurrentSeasonVarsityTournament = isInCurrentSeason && isVarsityEvent && !isDual;
+
+					// --- Placement Extraction (State Championships & Current-Season Varsity Tournaments) ---
+					if (isStateChampionship || isCurrentSeasonVarsityTournament) {
+						const orderedMatches = [...eventMatches].sort((firstMatch, secondMatch) => (firstMatch.sort || 0) - (secondMatch.sort || 0));
+						let eventPlacement = null;
+
+						for (let reverseIndex = orderedMatches.length - 1; reverseIndex >= 0; reverseIndex--) {
+							const currentMatch = orderedMatches[reverseIndex];
+							const roundNormalized = String(currentMatch.round || "").toLowerCase().trim();
+							if (!roundNormalized) continue;
+
+							if (roundNormalized === "finals" || roundNormalized === "final" || roundNormalized === "championship" || roundNormalized.includes("1st place") || roundNormalized.includes("1st-place")) {
+								eventPlacement = currentMatch.isWinner ? 1 : 2;
+								break;
+							}
+							if (roundNormalized.includes("true 2nd") || roundNormalized.includes("2nd place") || roundNormalized.includes("2nd-place")) {
+								eventPlacement = currentMatch.isWinner ? 2 : 3;
+								break;
+							}
+							if (roundNormalized.includes("3rd place") || roundNormalized.includes("3rd-place") || roundNormalized.includes("consi-final") || roundNormalized.includes("consolation final")) {
+								eventPlacement = currentMatch.isWinner ? 3 : 4;
+								break;
+							}
+							if (roundNormalized.includes("5th place") || roundNormalized.includes("5th-place")) {
+								eventPlacement = currentMatch.isWinner ? 5 : 6;
+								break;
+							}
+							if (roundNormalized.includes("7th place") || roundNormalized.includes("7th-place")) {
+								eventPlacement = currentMatch.isWinner ? 7 : 8;
+								break;
+							}
+						}
+
+						const eventWeightClass = extractStandardWeightClass(eventMatches[0]?.weightClass || eventItem.weightClass) || "";
+
+						if (isStateChampionship) {
+							stateQualifierYearsSet.add(eventYear);
+							if (eventPlacement && !statePlacementsByYear[eventYear]) {
+								statePlacementsByYear[eventYear] = {
+									year: eventYear,
+									place: eventPlacement,
+									placeLabel: ORDINALS[eventPlacement] || `${eventPlacement}th`,
+									weightClass: eventWeightClass,
+									eventName
+								};
+							}
+						}
+
+						if (isCurrentSeasonVarsityTournament && eventPlacement) {
+							tournamentPlacements.push({
+								date: eventItem.date,
+								eventName,
+								place: eventPlacement,
+								placeLabel: ORDINALS[eventPlacement] || `${eventPlacement}th`,
+								weightClass: eventWeightClass
+							});
+						}
+					}
+
+					// --- Career Varsity Record (In-Season Nov - Mar 1) ---
+					const isCareerInSeasonWindow = eventMonth >= 10 || eventMonth < 2 || (eventMonth === 2 && eventDay <= 1);
+					if ((isVarsityEvent || isStateChampionship) && isCareerInSeasonWindow) {
+						eventMatches.forEach((matchItem) => {
+							if (matchItem.isWinner) {
+								careerWins += 1;
+							} else if (!/for/i.test(matchItem.winType || "")) {
+								careerLosses += 1;
+							}
+						});
+					}
+
+					// --- Career Varsity Notable Wins (> 1900 Glicko) ---
+					if (isVarsityEvent || isStateChampionship) {
+						eventMatches.forEach((matchItem) => {
+							if (!matchItem.isWinner) return;
+
+							const matchOpponentRating = matchItem.vsRating !== null && matchItem.vsRating !== undefined ? Number(matchItem.vsRating) : NaN;
+							const currentOpponentRating = matchItem.vsSqlId && highRatedOpponents[matchItem.vsSqlId] ? Number(highRatedOpponents[matchItem.vsSqlId]) : NaN;
+							const qualifyingRating = Math.max(
+								Number.isFinite(matchOpponentRating) ? matchOpponentRating : 0,
+								Number.isFinite(currentOpponentRating) ? currentOpponentRating : 0
+							);
+
+							if (qualifyingRating > 1900) {
+								notableWins.push({
+									opponentName: matchItem.vs || "Unknown",
+									opponentTeam: matchItem.vsTeam || "",
+									opponentSqlId: matchItem.vsSqlId || null,
+									rating: Math.round(qualifyingRating),
+									matchRating: Number.isFinite(matchOpponentRating) ? Math.round(matchOpponentRating) : null,
+									currentRating: Number.isFinite(currentOpponentRating) ? Math.round(currentOpponentRating) : null,
+									eventName,
+									date: eventItem.date,
+									winType: matchItem.winType || "",
+									weightClass: extractStandardWeightClass(matchItem.weightClass || eventItem.weightClass) || ""
+								});
+							}
+						});
+					}
+
+					// --- Current-Season Varsity Points by Weight Class (Matches teamweightclass.jsx) ---
+					if (isInCurrentSeason && isVarsityEvent) {
+						eventMatches.forEach((matchItem) => {
+							const parsedWeightClass = extractStandardWeightClass(matchItem.weightClass || eventItem.weightClass);
+							if (!parsedWeightClass) return;
+
+							if (!seasonWeightStats[parsedWeightClass]) {
+								seasonWeightStats[parsedWeightClass] = { wins: 0, losses: 0, points: 0 };
+							}
+
+							const winTypeNormalized = (matchItem.winType || "").toUpperCase();
+							let matchPoints = 3;
+							if (winTypeNormalized === "DEC") matchPoints = 3;
+							else if (winTypeNormalized === "MD") matchPoints = 4;
+							else if (winTypeNormalized === "TF") matchPoints = 5;
+							else if (["F", "FF", "FOR", "DQ", "DEF"].includes(winTypeNormalized)) matchPoints = 6;
+
+							if (matchItem.isWinner) {
+								seasonWeightStats[parsedWeightClass].wins += 1;
+								seasonWeightStats[parsedWeightClass].points += matchPoints;
+							} else {
+								seasonWeightStats[parsedWeightClass].losses += 1;
+							}
+						});
+					}
+				});
+
+				const stateQualifierYears = Array.from(stateQualifierYearsSet).sort((firstYear, secondYear) => secondYear - firstYear);
+				const statePlacements = Object.values(statePlacementsByYear).sort((firstPlacement, secondPlacement) => secondPlacement.year - firstPlacement.year);
+				tournamentPlacements.sort((firstPlacement, secondPlacement) => new Date(secondPlacement.date) - new Date(firstPlacement.date));
+				notableWins.sort((firstWin, secondWin) => {
+					if (secondWin.rating !== firstWin.rating) {
+						return secondWin.rating - firstWin.rating;
+					}
+					return new Date(secondWin.date) - new Date(firstWin.date);
+				});
+
+				const parsedLastWeightClass = extractStandardWeightClass(wrestlerItem.schoolWeightClass || wrestlerItem.lastWeightClass);
+
+				return {
+					id: wrestlerId,
+					sqlId: wrestlerItem.sqlId || null,
+					name: wrestlerName,
+					grade: formattedGrade,
+					rating: wrestlerItem.rating ? Math.round(wrestlerItem.rating) : null,
+					lastWeightClass: parsedLastWeightClass || (wrestlerItem.schoolWeightClass || wrestlerItem.lastWeightClass || ""),
+					lastEventDate: wrestlerItem.lastEvent ? wrestlerItem.lastEvent.date : null,
+					wrestledCurrentSeason: Boolean(wrestlerItem.lastEvent && wrestlerItem.lastEvent.date && new Date(wrestlerItem.lastEvent.date) >= seasonStartWindow),
+					careerWins,
+					careerLosses,
+					statePlacements,
+					stateQualifierCount: stateQualifierYears.length,
+					stateQualifierYears,
+					tournamentPlacements,
+					notableWins,
+					seasonWeightStats
+				};
+			});
+
+			// --- Duplicate-Free Auto-Fill Across 14 Weight Classes ---
+			const candidatePairs = [];
+			profiles.forEach((profileItem) => {
+				WEIGHT_CLASSES.forEach((weightClass) => {
+					const weightStats = profileItem.seasonWeightStats[weightClass];
+					if (weightStats && (weightStats.wins + weightStats.losses) > 0) {
+						candidatePairs.push({
+							weightClass,
+							wrestlerId: profileItem.id,
+							points: weightStats.points,
+							wins: weightStats.wins,
+							rating: profileItem.rating || 0,
+							name: profileItem.name
+						});
+					}
+				});
+			});
+
+			candidatePairs.sort((firstPair, secondPair) => {
+				if (secondPair.points !== firstPair.points) return secondPair.points - firstPair.points;
+				if (secondPair.wins !== firstPair.wins) return secondPair.wins - firstPair.wins;
+				if (secondPair.rating !== firstPair.rating) return secondPair.rating - firstPair.rating;
+				return firstPair.name.localeCompare(secondPair.name);
+			});
+
+			const assignedWrestlerIds = new Set();
+			candidatePairs.forEach((candidatePair) => {
+				if (!output.data.autoFillLineup[candidatePair.weightClass] && !assignedWrestlerIds.has(candidatePair.wrestlerId)) {
+					output.data.autoFillLineup[candidatePair.weightClass] = candidatePair.wrestlerId;
+					assignedWrestlerIds.add(candidatePair.wrestlerId);
+				}
+			});
+
+			profiles.sort((firstProfile, secondProfile) => firstProfile.name.localeCompare(secondProfile.name));
+			output.data.wrestlers = profiles;
+		}
+		catch (error) {
+			output.status = 562;
+			output.error = error.message;
+			return output;
+		}
+
+		output.status = 200;
+		return output;
+	},
+
 	teamLeaderboardLoad: async (seasonName, serverPath) => {
 		const output = { data: { wrestlers: [], seasonName: "", hasPreviousSeasonData: false } };
 

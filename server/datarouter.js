@@ -98,7 +98,8 @@ router.get("/data/wrestler", authInternal, async (request, response) => {
 			sqlIds: sqlIdList,
 			select: request.query.select ? request.query.select.split(",") : null,
 			ratingSort: request.query.ratingsort === "true",
-			createdSince: request.query.createdsince
+			createdSince: request.query.createdsince,
+			minRating: request.query.minrating
 		};
 
 	const results = await data.wrestlerGet(filter);

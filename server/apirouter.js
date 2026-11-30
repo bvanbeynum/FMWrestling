@@ -382,6 +382,15 @@ router.get("/api/teamweightclassload", authAPI, async (request, response) => {
 	response.status(results.status).json(results.error ? { error: results.error } : { loggedInUser: request.user, ...results.data });
 });
 
+router.get("/api/tournamentlineupload", authAPI, async (request, response) => {
+	if (!hasAnyPrivilege(request.user, ["teamManage", "myteam"])) {
+		return response.status(401).json({ error: "Unauthorized access" });
+	}
+
+	const results = await api.tournamentLineupLoad(request.serverPath);
+	response.status(results.status).json(results.error ? { error: results.error } : { loggedInUser: request.user, ...results.data });
+});
+
 router.get("/api/teamleaderboardload", authAPI, async (request, response) => {
 	const results = await api.teamLeaderboardLoad(request.query.season, request.serverPath);
 	response.status(results.status).json(results.error ? { error: results.error } : { loggedInUser: request.user, ...results.data });
