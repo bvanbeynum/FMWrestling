@@ -179,6 +179,7 @@ const TournamentLineup = () => {
 			"Name",
 			"Grade",
 			"Career Record",
+			"Season Record",
 			"State Placements",
 			"State Qualifier",
 			"Tournament Placements",
@@ -188,11 +189,12 @@ const TournamentLineup = () => {
 		const dataRows = WEIGHT_CLASSES.map((weightClass) => {
 			const wrestlerItem = selectedLineup[weightClass] ? wrestlersById[selectedLineup[weightClass]] : null;
 			if (!wrestlerItem) {
-				return [weightClass, "Open", "", "", "", "", "", ""];
+				return [weightClass, "Open", "", "", "", "", "", "", ""];
 			}
 
 			const gradeText = wrestlerItem.grade && wrestlerItem.grade !== "—" ? wrestlerItem.grade : "";
 			const careerRecordText = `${wrestlerItem.careerWins} - ${wrestlerItem.careerLosses}`;
+			const seasonRecordText = `${wrestlerItem.seasonWins || 0} - ${wrestlerItem.seasonLosses || 0}`;
 			const statePlacementsText = (wrestlerItem.statePlacements || [])
 				.map((placementItem) => `${placementItem.year}: ${placementItem.placeLabel}${placementItem.weightClass ? ` (${placementItem.weightClass} lbs)` : ""}`)
 				.join("; ");
@@ -215,6 +217,7 @@ const TournamentLineup = () => {
 				wrestlerItem.name,
 				gradeText,
 				careerRecordText,
+				seasonRecordText,
 				statePlacementsText,
 				stateQualifierText,
 				tournamentPlacementsText,
@@ -356,6 +359,9 @@ const TournamentLineup = () => {
 															</span>
 															<span className="lineup-meta-pill career-record">
 																Career: {selectedWrestler.careerWins} - {selectedWrestler.careerLosses}
+															</span>
+															<span className="lineup-meta-pill season-record">
+																Season: {selectedWrestler.seasonWins || 0} - {selectedWrestler.seasonLosses || 0}
 															</span>
 															{selectedWrestler.rating ? (
 																<span className="lineup-meta-pill glicko-pill">
@@ -554,7 +560,7 @@ const TournamentLineup = () => {
 													<div className="lineup-modal-option-main">
 														<span className="lineup-modal-option-name">{wrestlerItem.name}</span>
 														<span className="lineup-modal-option-sub">
-															Grade: {wrestlerItem.grade || "—"} • Career: {wrestlerItem.careerWins}-{wrestlerItem.careerLosses} • {pickerWeightClass} lbs: {stats.wins}-{stats.losses}
+															Grade: {wrestlerItem.grade || "—"} • Career: {wrestlerItem.careerWins}-{wrestlerItem.careerLosses} • Season: {wrestlerItem.seasonWins || 0}-{wrestlerItem.seasonLosses || 0} • {pickerWeightClass} lbs: {stats.wins}-{stats.losses}
 														</span>
 													</div>
 													<div className="lineup-modal-option-tags">
@@ -592,7 +598,7 @@ const TournamentLineup = () => {
 													<div className="lineup-modal-option-main">
 														<span className="lineup-modal-option-name">{wrestlerItem.name}</span>
 														<span className="lineup-modal-option-sub">
-															Grade: {wrestlerItem.grade || "—"} • Career: {wrestlerItem.careerWins}-{wrestlerItem.careerLosses}{wrestlerItem.lastWeightClass ? ` • Last Wt: ${wrestlerItem.lastWeightClass}` : ""}
+															Grade: {wrestlerItem.grade || "—"} • Career: {wrestlerItem.careerWins}-{wrestlerItem.careerLosses} • Season: {wrestlerItem.seasonWins || 0}-{wrestlerItem.seasonLosses || 0}{wrestlerItem.lastWeightClass ? ` • Last Wt: ${wrestlerItem.lastWeightClass}` : ""}
 														</span>
 													</div>
 													<div className="lineup-modal-option-tags">

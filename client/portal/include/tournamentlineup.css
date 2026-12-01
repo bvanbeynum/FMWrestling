@@ -277,6 +277,12 @@
 	color: #1e3a8a;
 }
 
+.lineup-meta-pill.season-record {
+	background-color: #ecfdf5;
+	border-color: #a7f3d0;
+	color: #065f46;
+}
+
 .lineup-meta-pill.glicko-pill {
 	background-color: #fff7ed;
 	border-color: #fed7aa;

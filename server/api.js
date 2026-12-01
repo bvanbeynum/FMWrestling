@@ -3406,6 +3406,8 @@ Return the matches as an array, [{ lookup: String, matchId: String }] where the 
 
 				let careerWins = 0;
 				let careerLosses = 0;
+				let seasonWins = 0;
+				let seasonLosses = 0;
 				const stateQualifierYearsSet = new Set();
 				const statePlacementsByYear = {};
 				const tournamentPlacements = [];
@@ -3507,14 +3509,20 @@ Return the matches as an array, [{ lookup: String, matchId: String }] where the 
 						}
 					}
 
-					// --- Career Varsity Record (In-Season Nov - Mar 1) ---
+					// --- Career & Season Varsity Record (In-Season Nov - Mar 1) ---
 					const isCareerInSeasonWindow = eventMonth >= 10 || eventMonth < 2 || (eventMonth === 2 && eventDay <= 1);
 					if ((isVarsityEvent || isStateChampionship) && isCareerInSeasonWindow) {
 						eventMatches.forEach((matchItem) => {
 							if (matchItem.isWinner) {
 								careerWins += 1;
+								if (isInCurrentSeason) {
+									seasonWins += 1;
+								}
 							} else if (!/for/i.test(matchItem.winType || "")) {
 								careerLosses += 1;
+								if (isInCurrentSeason) {
+									seasonLosses += 1;
+								}
 							}
 						});
 					}
@@ -3598,6 +3606,8 @@ Return the matches as an array, [{ lookup: String, matchId: String }] where the 
 					wrestledCurrentSeason: Boolean(wrestlerItem.lastEvent && wrestlerItem.lastEvent.date && new Date(wrestlerItem.lastEvent.date) >= seasonStartWindow),
 					careerWins,
 					careerLosses,
+					seasonWins,
+					seasonLosses,
 					statePlacements,
 					stateQualifierCount: stateQualifierYears.length,
 					stateQualifierYears,
