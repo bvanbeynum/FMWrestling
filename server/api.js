@@ -2610,62 +2610,90 @@ Do not return any other text or markup.
 			// Load the found school
 			output.data.stats.opponent = opponentSchool.name;
 			output.data.stats.opponentId = opponentSchool.id;
+		}
 
-			updateProgress("LOAD_ROSTERS", "Loading wrestler team rosters for Fort Mill and opponent...", 2);
-			let wrestlers = [];
-			try {
-				const wrestlersData = await getDualWrestlers(opponentSchool, serverPath);
-				wrestlers = wrestlersData.fortMillWrestlers.concat(wrestlersData.opponentWrestlers);
-			}
-			catch (error) {
-				output.status = 566;
-				output.error = `Error loading wrestler team rosters: ${error.message}`;
-				return output;
-			}
+		updateProgress("LOAD_ROSTERS", "Loading wrestler team rosters for Fort Mill and opponent...", 2);
+		let wrestlersData = { fortMillWrestlers: [], opponentWrestlers: [] };
+		try {
+			wrestlersData = await getDualWrestlers(opponentSchool, serverPath);
+		}
+		catch (error) {
+			output.status = 566;
+			output.error = `Error loading wrestler team rosters: ${error.message}`;
+			return output;
+		}
 
-			const ocrWrestlerNames = [];
-			(output.data.stats.matches || []).forEach(match => {
-				(match.wrestlers || []).forEach(wrestler => {
-					if (wrestler.name && wrestler.name !== "Forfeit" && wrestler.name !== "FF") {
-						ocrWrestlerNames.push(wrestler.name);
+		const isFortMillTeam = (team) => Boolean(team && /fort mill/i.test(team.trim()));
+		const fortMillOcrNameSet = new Set();
+		const opponentOcrNameSet = new Set();
+		(output.data.stats.matches || []).forEach(match => {
+			(match.wrestlers || []).forEach(wrestler => {
+				const rawName = (wrestler.name || "").trim();
+				if (rawName && !/^(forfeit|forf|ff)$/i.test(rawName)) {
+					if (isFortMillTeam(wrestler.team)) {
+						fortMillOcrNameSet.add(rawName);
+					} else {
+						opponentOcrNameSet.add(rawName);
 					}
-				});
+				}
 			});
+		});
+		const fortMillOcrNames = [...fortMillOcrNameSet];
+		const opponentOcrNames = [...opponentOcrNameSet];
 
-			// Use the list of wrestlers to find potential matches for the wrestlers in the stats based on name matching
-			const prompt = `Based on the following list of wrestlers, which wrestler is the most likely match for each wrestler in the stats data?
-If there is no good match for a wrestler, return null for that wrestler. 
-Wrestlers: ${ ocrWrestlerNames.join(", ") }
-Wrestler Lookup Names: ${ wrestlers.map(wrestler => `${wrestler.name} (${ wrestler.id})`).join(", ") }
-Return the matches as an array, [{ lookup: String, matchId: String }] where the lookup is the wrestler name from the wrestlers, and the matchId is the ID of the matched wrestler from the wrestler lookup names. If there is no good match, matchId should be null.`;
+		const matchTeamWrestlers = async (ocrNames, teamRoster, teamLabel) => {
+			if (ocrNames.length === 0 || teamRoster.length === 0) {
+				return [];
+			}
 
+			const prompt = `Based on the following ${teamLabel} roster, which wrestler is the most likely match for each wrestler name extracted from the scoresheet?
+Only match against the ${teamLabel} roster provided below. If there is no good match for a wrestler, return null for matchId. If multiple roster entries share the same name, prefer Current Season over Prior Season.
+Wrestlers: ${ ocrNames.join(", ") }
+${teamLabel} Roster: ${ teamRoster.map(wrestler => `${wrestler.name} (${wrestler.id}, ${wrestler.isPriorSeason ? "Prior Season" : "Current Season"})`).join(", ") }
+Return the matches as a JSON array, [{ "lookup": String, "matchId": String | null }] where lookup is the exact wrestler name from Wrestlers, and matchId is the ID of the matched wrestler from the ${teamLabel} Roster (or null if no good match). Do not return any other text or markup.`;
+
+			const url = `https://generativelanguage.googleapis.com/v1beta/models/${ config.geminiModel }:generateContent?key=${config.geminiAPIKey}`;
+			const headers = { "Content-Type": "application/json" };
+			const data = {
+				"contents": [
+					{
+						"parts": [
+							{ "text": prompt }
+						]
+					}
+				]
+			};
+
+			const response = await client.post(url).set(headers).send(data);
+			const jsonResponse = response.body;
+
+			let text = jsonResponse["candidates"][0]["content"]["parts"][0]["text"];
+			text = text.replace(/```json\s*/gi, "").replace(/```/g, "").trim();
+			const parsedMatches = JSON.parse(text);
+			return Array.isArray(parsedMatches) ? parsedMatches : [];
+		};
+
+		if (fortMillOcrNames.length > 0 || opponentOcrNames.length > 0) {
 			try {
 				updateProgress("GEMINI_MATCH_ROSTERS", "AI Step 3 of 3: Aligning wrestler names with database records...", 3);
-				const url = `https://generativelanguage.googleapis.com/v1beta/models/${ config.geminiModel }:generateContent?key=${config.geminiAPIKey}`;
-				const headers = { "Content-Type": "application/json" };
-				const data = {
-					"contents": [
-						{
-							"parts": [
-								{ "text": prompt }
-							]
-						}
-					]
-				};
+				const [fortMillMatches, opponentMatches] = await Promise.all([
+					matchTeamWrestlers(fortMillOcrNames, wrestlersData.fortMillWrestlers, "Fort Mill"),
+					matchTeamWrestlers(opponentOcrNames, wrestlersData.opponentWrestlers, opponentSchool ? opponentSchool.name : "Opponent")
+				]);
 
-				const response = await client.post(url).set(headers).send(data);
-				const jsonResponse = response.body;
-
-				let text = jsonResponse["candidates"][0]["content"]["parts"][0]["text"];
-				text = text.replace("```json", "").replace("```", "");
-				const wrestlerMatches = JSON.parse(text);
-				
-				output.data.stats.matches = output.data.stats.matches.map(match => {
+				output.data.stats.matches = (output.data.stats.matches || []).map(match => {
 					return {
 						...match,
 						wrestlers: (match.wrestlers || []).map(wrestler => {
-							const nameMatch = wrestlerMatches.find(match => match.lookup.toLowerCase() === wrestler.name.toLowerCase());
-							const dbWrestler = wrestlers.find(wrestler => nameMatch && wrestler.id == nameMatch.matchId);
+							const isFortMill = isFortMillTeam(wrestler.team);
+							const teamMatches = isFortMill ? fortMillMatches : opponentMatches;
+							const teamRoster = isFortMill ? wrestlersData.fortMillWrestlers : wrestlersData.opponentWrestlers;
+							const wrestlerNameLower = (wrestler.name || "").trim().toLowerCase();
+							const nameMatch = teamMatches.find(item => item && item.lookup && item.lookup.trim().toLowerCase() === wrestlerNameLower);
+							const dbWrestler = nameMatch && nameMatch.matchId
+								? teamRoster.find(rosterItem => String(rosterItem.id) === String(nameMatch.matchId))
+								: null;
+
 							return {
 								...wrestler,
 								wrestlerId: dbWrestler ? dbWrestler.id : null,

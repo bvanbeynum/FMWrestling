@@ -80,25 +80,37 @@ export const extractEventDivision = (eventRecord) => {
 export const getDualWrestlers = async (opponentSchool, serverPath) => {
 	const result = { fortMillWrestlers: [], opponentWrestlers: [] };
 
-	const seasonStart = new Date() > new Date(new Date().getFullYear(), 11, 1) ?
-		new Date(new Date().getFullYear(), 8, 1)
-		: new Date(new Date().getFullYear() - 1, 8, 1);
+	const today = new Date();
+	const seasonStartYear = today.getMonth() >= 8 ? today.getFullYear() : today.getFullYear() - 1;
+	const currentSeasonStart = new Date(seasonStartYear, 8, 1);
+	const previousSeasonStart = new Date(seasonStartYear - 1, 8, 1);
+
+	const formatDualWrestlers = (wrestlers) => wrestlers
+		.map(wrestler => {
+			const lastEventDate = wrestler.lastEvent ? new Date(wrestler.lastEvent.date) : null;
+			return {
+				id: wrestler.id,
+				wrestlerSqlId: wrestler.sqlId ?? null,
+				name: wrestler.name,
+				rating: wrestler.rating,
+				deviation: wrestler.deviation ?? null,
+				weightClass: wrestler.schoolWeightClass || wrestler.lastWeightClass,
+				division: wrestler.schoolDivision,
+				lastEventDate,
+				isPriorSeason: Boolean(lastEventDate && lastEventDate < currentSeasonStart)
+			};
+		})
+		.filter(wrestler => wrestler.lastEventDate && wrestler.lastEventDate >= previousSeasonStart)
+		.sort((firstWrestler, secondWrestler) =>
+			Number(firstWrestler.isPriorSeason) - Number(secondWrestler.isPriorSeason)
+			|| firstWrestler.name.localeCompare(secondWrestler.name)
+		);
 
 	// 1. Fetch Fort Mill wrestlers
 	try {
 		const clientResponse = await client.get(`${ serverPath }/data/wrestler?teamname=fort+mill`);
 		const wrestlers = clientResponse.body.wrestlers || [];
-		result.fortMillWrestlers = wrestlers
-			.map(wrestler => ({
-				id: wrestler.id,
-				name: wrestler.name,
-				rating: wrestler.rating,
-				weightClass: wrestler.schoolWeightClass || wrestler.lastWeightClass,
-				division: wrestler.schoolDivision,
-				lastEventDate: wrestler.lastEvent ? new Date(wrestler.lastEvent.date) : null
-			}))
-			.filter(wrestler => wrestler.lastEventDate && wrestler.lastEventDate >= seasonStart)
-			.sort((firstWrestler, secondWrestler) => firstWrestler.name.localeCompare(secondWrestler.name));
+		result.fortMillWrestlers = formatDualWrestlers(wrestlers);
 	}
 	catch (error) {
 		console.error(`Error loading Fort Mill wrestlers: ${error.message}`);
@@ -107,25 +119,12 @@ export const getDualWrestlers = async (opponentSchool, serverPath) => {
 	// 2. Fetch opponent wrestlers if opponentSchool is provided
 	if (opponentSchool) {
 		try {
-			const schoolNames = opponentSchool.lookupNames || [];
-			const clientResponse = await client.get(`${ serverPath }/data/wrestler?teamname=${ encodeURIComponent(opponentSchool.name) }`);
-			const opponentWrestlers = clientResponse.body.wrestlers || [];
+			const schoolNames = [...new Set([opponentSchool.name, ...(opponentSchool.lookupNames || [])].filter(Boolean))];
+			const clientResponse = await client.get(`${ serverPath }/data/wrestler?teams=${ encodeURIComponent(JSON.stringify(schoolNames)) }`);
+			const opponentWrestlers = (clientResponse.body.wrestlers || [])
+				.filter(wrestler => wrestler.states && wrestler.states.includes("SC"));
 
-			result.opponentWrestlers = opponentWrestlers
-				.filter(wrestler => wrestler.states && wrestler.states.includes("SC"))
-				.map(wrestler => ({
-					id: wrestler.id,
-					name: wrestler.name,
-					rating: wrestler.rating,
-					weightClass: wrestler.schoolWeightClass || wrestler.lastWeightClass,
-					division: wrestler.schoolDivision,
-					lastEventDate: wrestler.lastEvent ? new Date(wrestler.lastEvent.date) : null
-				}))
-				.filter(wrestler => 
-					wrestler.lastEventDate
-					&& wrestler.lastEventDate >= seasonStart
-				)
-				.sort((firstWrestler, secondWrestler) => firstWrestler.name.localeCompare(secondWrestler.name));
+			result.opponentWrestlers = formatDualWrestlers(opponentWrestlers);
 		}
 		catch (error) {
 			console.error(`Error loading opponent wrestlers: ${error.message}`);

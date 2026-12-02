@@ -1046,9 +1046,14 @@ const Dual = () => {
 																				<li 
 																					key={ wrestler.id || wrestler._id }
 																					onMouseDown={ () => handleSelectWrestler(mIdx, true, wrestler) }
-																					className="autocomplete-item"
+																					className={`autocomplete-item ${wrestler.isPriorSeason ? "prior-season" : ""}`}
 																				>
-																					<div className="autocomplete-name">{ wrestler.name }</div>
+																					<div className="autocomplete-name-row">
+																						<span className="autocomplete-name">{ wrestler.name }</span>
+																						{wrestler.isPriorSeason && (
+																							<span className="prior-season-badge">Prior Season</span>
+																						)}
+																					</div>
 																					{(wrestler.weightClass || wrestler.division || wrestler.rating || wrestler.lastEventDate) && (
 																						<div className="autocomplete-details">
 																							{wrestler.weightClass ? `${wrestler.weightClass} lbs` : ""}
@@ -1170,9 +1175,14 @@ const Dual = () => {
 																				<li 
 																					key={ wrestler.id || wrestler._id }
 																					onMouseDown={ () => handleSelectWrestler(mIdx, false, wrestler) }
-																					className="autocomplete-item"
+																					className={`autocomplete-item ${wrestler.isPriorSeason ? "prior-season" : ""}`}
 																				>
-																					<div className="autocomplete-name">{ wrestler.name }</div>
+																					<div className="autocomplete-name-row">
+																						<span className="autocomplete-name">{ wrestler.name }</span>
+																						{wrestler.isPriorSeason && (
+																							<span className="prior-season-badge">Prior Season</span>
+																						)}
+																					</div>
 																					{(wrestler.weightClass || wrestler.division || wrestler.rating || wrestler.lastEventDate) && (
 																						<div className="autocomplete-details">
 																							{wrestler.weightClass ? `${wrestler.weightClass} lbs` : ""}
