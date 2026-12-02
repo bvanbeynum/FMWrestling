@@ -1,5 +1,33 @@
 import mongoose from "mongoose";
 
+const eventMatchWrestlerSchema = new mongoose.Schema({
+	wrestlerId: String,
+	wrestlerSqlId: Number,
+	name: String,
+	team: String,
+	rating: Number,
+	deviation: Number,
+	seed: Number,
+	takedowns: Number,
+	escapes: Number,
+	nearfalls: Number,
+	reversals: Number,
+	isWinner: Boolean
+}, { _id: false });
+
+const eventMatchSchema = new mongoose.Schema({
+	matchSqlId: Number,
+	division: String,
+	divisionConvert: String,
+	weightClass: String,
+	roundName: String,
+	videoUrl: String,
+	winType: String,
+	isUpset: Boolean,
+	sort: Number,
+	wrestlers: [eventMatchWrestlerSchema]
+}, { _id: false });
+
 export default {
 
 	user: mongoose.model("user", {
@@ -187,31 +215,7 @@ export default {
 		created: Date,
 		modified: Date,
 		searchTeams: [String],
-		matches: [{
-			matchSqlId: Number,
-			division: String,
-			divisionConvert: String,
-			weightClass: String,
-			roundName: String,
-			videoUrl: String,
-			winType: String,
-			isUpset: Boolean, 
-			sort: Number,
-			wrestlers: [{
-				wrestlerId: String,
-				wrestlerSqlId: Number,
-				name: String,
-				team: String,
-				rating: Number,
-				deviation: Number,
-				seed: Number,
-				takedowns: Number,
-				escapes: Number,
-				nearfalls: Number,
-				reversals: Number,
-				isWinner: Boolean
-			}]
-		}]
+		matches: [eventMatchSchema]
 	}),
 
 	scmatTeam: mongoose.model("scmatteam", {

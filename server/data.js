@@ -2,14 +2,47 @@ import data from "./schema.js";
 import mongoose from "mongoose";
 import { computeDivisionConvert } from "./leaderboardData.js";
 
-const extractEventSearchTeams = (matches) => {
-	if (!Array.isArray(matches)) return [];
-	return [...new Set(
-		matches
-			.filter(match => Array.isArray(match?.wrestlers))
-			.flatMap(match => match.wrestlers.map(wrestler => (wrestler?.team || "").trim().toLowerCase()))
-			.filter(Boolean)
-	)];
+const prepareEventMatches = (matches, eventName) => {
+	if (!Array.isArray(matches)) {
+		return { searchTeams: [], matches: [] };
+	}
+
+	const searchTeamsSet = new Set();
+	const divisionCache = new Map();
+	const preparedMatches = new Array(matches.length);
+
+	for (let matchIndex = 0; matchIndex < matches.length; matchIndex++) {
+		const match = matches[matchIndex];
+
+		if (Array.isArray(match?.wrestlers)) {
+			for (let wrestlerIndex = 0; wrestlerIndex < match.wrestlers.length; wrestlerIndex++) {
+				const team = match.wrestlers[wrestlerIndex]?.team;
+				if (team) {
+					const normalizedTeam = String(team).trim().toLowerCase();
+					if (normalizedTeam) {
+						searchTeamsSet.add(normalizedTeam);
+					}
+				}
+			}
+		}
+
+		const divisionKey = String(match?.division || "");
+		let divisionConvert = divisionCache.get(divisionKey);
+		if (divisionConvert === undefined) {
+			divisionConvert = computeDivisionConvert(match?.division, eventName);
+			divisionCache.set(divisionKey, divisionConvert);
+		}
+
+		preparedMatches[matchIndex] = {
+			...match,
+			divisionConvert
+		};
+	}
+
+	return {
+		searchTeams: [...searchTeamsSet],
+		matches: preparedMatches
+	};
 };
 
 const dataFunctionsObject = {
@@ -1107,13 +1140,10 @@ const dataFunctionsObject = {
 			return output;
 		}
 
-		if (saveObject.matches) {
-			saveObject.searchTeams = extractEventSearchTeams(saveObject.matches);
-
-			saveObject.matches = saveObject.matches.map(match => ({
-				...match,
-				divisionConvert: computeDivisionConvert(match.division, saveObject.name)
-			}));
+		if (Array.isArray(saveObject.matches)) {
+			const prepared = prepareEventMatches(saveObject.matches, saveObject.name);
+			saveObject.searchTeams = prepared.searchTeams;
+			saveObject.matches = prepared.matches;
 		}
 
 		if (saveObject.id) {
@@ -1204,11 +1234,9 @@ const dataFunctionsObject = {
 			const { id, _id, created, modified, ...updateFields } = event;
 
 			if (Array.isArray(updateFields.matches)) {
-				updateFields.searchTeams = extractEventSearchTeams(updateFields.matches);
-				updateFields.matches = updateFields.matches.map(match => ({
-					...match,
-					divisionConvert: computeDivisionConvert(match.division, updateFields.name)
-				}));
+				const prepared = prepareEventMatches(updateFields.matches, updateFields.name);
+				updateFields.searchTeams = prepared.searchTeams;
+				updateFields.matches = prepared.matches;
 			}
 
 			let filter = null;
