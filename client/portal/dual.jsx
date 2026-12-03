@@ -6,6 +6,16 @@ import "./include/dual.css";
 
 const WEIGHT_CLASSES = ["106", "113", "120", "126", "132", "138", "144", "150", "157", "165", "175", "190", "215", "285"];
 
+const normalizeWeightClass = (rawWeightClass) => {
+	if (rawWeightClass === undefined || rawWeightClass === null) return "";
+	const trimmed = String(rawWeightClass).trim();
+	if (!trimmed) return "";
+	if (/^(?:hwt|hvwt|heavy\s*weight)\.?(?:\s*lbs?)?$/i.test(trimmed)) {
+		return "285";
+	}
+	return trimmed.replace(/\s*lbs?\.?$/i, "").trim();
+};
+
 const TIME_OPTIONS = [];
 for (let h = 7; h <= 21; h++) {
 	for (let m of ["00", "30"]) {
@@ -171,7 +181,10 @@ const Dual = () => {
 			setDualTime(extractTime(targetDate));
 		}
 
-		setMatches(eventRecord.matches || []);
+		setMatches((eventRecord.matches || []).map(matchItem => ({
+			...matchItem,
+			weightClass: normalizeWeightClass(matchItem.weightClass)
+		})));
 		const firstMatchDivision = (eventRecord.matches && eventRecord.matches[0] && eventRecord.matches[0].division) ? eventRecord.matches[0].division : (eventRecord.division || "Varsity");
 		setDivision(firstMatchDivision);
 		setImagePath(eventRecord.imagePath ? `/media/temp/${eventRecord.imagePath}` : null);
@@ -203,7 +216,10 @@ const Dual = () => {
 							totalGeminiSteps: data.totalGeminiSteps || 3
 						});
 					} else if (data.status === "completed") {
-						const parsedMatches = (data.stats && data.stats.matches) || [];
+						const parsedMatches = ((data.stats && data.stats.matches) || []).map(match => ({
+							...match,
+							weightClass: normalizeWeightClass(match.weightClass)
+						}));
 						const fileName = data.fileName || "";
 
 						if (parsedMatches.length > 0) {
@@ -222,6 +238,7 @@ const Dual = () => {
 
 						const cleanedMatches = parsedMatches.map(match => ({
 							...match,
+							weightClass: normalizeWeightClass(match.weightClass),
 							division: match.division || division || "Varsity",
 							wrestlers: (match.wrestlers || []).map(wrestler => ({
 								...wrestler,
@@ -448,6 +465,7 @@ const Dual = () => {
 
 		const cleanedMatches = matches.map(matchItem => ({
 			...matchItem,
+			weightClass: normalizeWeightClass(matchItem.weightClass),
 			division: matchItem.division || division || "Varsity",
 			wrestlers: (matchItem.wrestlers || [])
 		}));

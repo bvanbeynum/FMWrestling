@@ -108,6 +108,7 @@ const extractOpponentName = (dualItem) => {
 
 const parseWeightClassNumeric = (rawWeightClass) => {
 	if (!rawWeightClass) return null;
+	if (/\b(?:hwt|hvwt|heavy\s*weight)\b/i.test(rawWeightClass.toString())) return "285";
 	const digitMatch = rawWeightClass.toString().match(/\d+/);
 	if (!digitMatch) return null;
 	const numericDigits = digitMatch[0];

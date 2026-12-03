@@ -68,6 +68,16 @@ const formatStartTimeFromIso = (dateValue) => {
 	return `${String(hour12).padStart(2, "0")}:${minuteText} ${period}`;
 };
 
+const normalizeDualWeightClass = (rawWeightClass) => {
+	if (rawWeightClass === undefined || rawWeightClass === null) return rawWeightClass;
+	const trimmed = String(rawWeightClass).trim();
+	if (!trimmed) return trimmed;
+	if (/^(?:hwt|hvwt|heavy\s*weight)\.?(?:\s*lbs?)?$/i.test(trimmed)) {
+		return "285";
+	}
+	return trimmed.replace(/\s*lbs?\.?$/i, "").trim();
+};
+
 const api = {
 
 	setRequestVars: (protocol, host) => {
@@ -2435,7 +2445,7 @@ This image contains the visitor name at the top, as well as a table with a row f
 Extract:
 * The opponent name at the top of the sheet.
 * An array of matches:
-	* The weight class (e.g. 106, 113, etc.)
+	* The weight class (use numeric standard classes: 106, 113, 120, 126, 132, 138, 144, 150, 157, 165, 175, 190, 215, 285 — always convert HWT, Hwt, or Heavyweight to "285")
 	* If the result was a pin / fall (usually indicated with F)
 	* An array of the two wrestlers in the match:
 		* Wrestler name
@@ -2496,7 +2506,7 @@ Do not return any other text or markup.
 
 					return {
 						matchSqlId: null,
-						weightClass: match.weightClass,
+						weightClass: normalizeDualWeightClass(match.weightClass),
 						winType: match.isFall ? "F"
 							: (match.wrestlers || []).map(wrestler => wrestler.name?.toLowerCase()).includes("forf") ? "FF"
 							: scores.includes(3) ? "Dec"
@@ -2732,6 +2742,12 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 		try {
 			// Look up wrestlers referenced in the dual matches to enrich their SQL ID, rating, and deviation
 			if (eventRecord && Array.isArray(eventRecord.matches)) {
+				for (const match of eventRecord.matches) {
+					if (match && match.weightClass !== undefined && match.weightClass !== null) {
+						match.weightClass = normalizeDualWeightClass(match.weightClass);
+					}
+				}
+
 				const wrestlerIds = eventRecord.matches
 					.filter(match => match.wrestlers && match.wrestlers.length > 0)
 					.flatMap(match => match.wrestlers.filter(wrestler => wrestler.wrestlerId).map(wrestler => wrestler.wrestlerId))
@@ -3334,6 +3350,7 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 		const ORDINALS = ["", "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th"];
 		const extractStandardWeightClass = (rawWeightClass) => {
 			if (!rawWeightClass) return null;
+			if (/\b(?:hwt|hvwt|heavy\s*weight)\b/i.test(rawWeightClass.toString())) return "285";
 			const weightMatch = rawWeightClass.toString().match(/(?:^|\D)(106|113|120|126|132|138|144|150|157|165|175|190|215|285)(?:\D|$)/);
 			return weightMatch ? weightMatch[1] : null;
 		};
@@ -5254,7 +5271,7 @@ Instructions for response:
 				for (let matchIndex = 0; matchIndex < eventMatches.length; matchIndex++) {
 					const matchItem = eventMatches[matchIndex];
 					const divisionConverted = matchItem.divisionConvert || matchItem.division || wrestlerEventRecord.division || "Varsity";
-					const weightClass = (matchItem.weightClass || wrestlerEventRecord.weightClass || "").replace(/lbs/i, "").trim();
+					const weightClass = normalizeDualWeightClass(matchItem.weightClass || wrestlerEventRecord.weightClass || "") || "";
 					const roundName = matchItem.round || "";
 					const winType = matchItem.winType || "";
 					const opponentName = matchItem.vs || "";

@@ -1337,3 +1337,65 @@ describe("SC Mat Teams", () => {
 	});
 
 });
+
+describe("Dual weight class normalization", () => {
+
+	it.each(["HWT", "Hwt", "Heavyweight"])("normalizes %s to 285 in dualSave for event and wrestlerevents", async (rawWeightClass) => {
+		const dualPayload = {
+			id: "dual1",
+			sqlId: 42785,
+			eventType: "Dual",
+			eventSystem: "WrestlingPortal",
+			name: "Fort Mill vs Brookland",
+			state: "SC",
+			date: "2026-11-21T09:00:00.000Z",
+			matches: [
+				{
+					weightClass: rawWeightClass,
+					winType: "F",
+					sort: 14,
+					division: "Varsity",
+					wrestlers: [
+						{ wrestlerId: "w1", name: "Ben Desermia", team: "Fort Mill", isWinner: true, takedowns: 1, escapes: 0, nearfalls: 0, reversals: 0 },
+						{ wrestlerId: null, name: "Robinson", team: "Brookland", isWinner: false, takedowns: 0, escapes: 0, nearfalls: 0, reversals: 0 }
+					]
+				}
+			]
+		};
+
+		client.get = jest.fn((url) => {
+			if (url.includes("/data/wrestler?")) {
+				return Promise.resolve({ body: { wrestlers: [{ id: "w1", sqlId: 81897, rating: 1654, deviation: 123 }] } });
+			}
+			if (url.includes("/data/wrestlerevent?") || url.includes("/data/teamevent?")) {
+				return Promise.resolve({ body: { wrestlerEvents: [], teamEvents: [] } });
+			}
+			return Promise.resolve({ body: {} });
+		});
+
+		const postedPayloads = [];
+		client.post = jest.fn((url) => ({
+			send: jest.fn((body) => {
+				postedPayloads.push({ url, body });
+				if (url.endsWith("/data/event")) {
+					return Promise.resolve({ body: { id: "dual1" } });
+				}
+				return Promise.resolve({ body: { id: "we1" } });
+			})
+		}));
+
+		const results = await api.dualSave(dualPayload, serverPath);
+
+		expect(results).toHaveProperty("status", 200);
+
+		const eventPost = postedPayloads.find(entry => entry.url.endsWith("/data/event"));
+		expect(eventPost).toBeDefined();
+		expect(eventPost.body.event.matches[0].weightClass).toBe("285");
+
+		const wrestlerEventPost = postedPayloads.find(entry => entry.url.endsWith("/data/wrestlerevent"));
+		expect(wrestlerEventPost).toBeDefined();
+		expect(wrestlerEventPost.body.wrestlerEvent.weightClass).toBe("285");
+		expect(wrestlerEventPost.body.wrestlerEvent.matches[0].weightClass).toBe("285");
+	});
+
+});
