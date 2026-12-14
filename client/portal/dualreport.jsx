@@ -94,16 +94,43 @@ const generateBarSvgPath = (coordinateX, coordinateY, widthValue, heightValue, i
 
 const extractOpponentName = (dualItem) => {
 	if (!dualItem) return "";
+	if (dualItem.name) {
+		const nameParts = String(dualItem.name).split(/\s+vs\.?\s+/i);
+		if (nameParts.length >= 2) {
+			const candidate = nameParts.map(part => part.trim()).find(part => part && !/fort mill/i.test(part));
+			if (candidate) return candidate;
+		}
+	}
+	if (dualItem.opponent && !/fort mill/i.test(String(dualItem.opponent).trim())) {
+		return String(dualItem.opponent).trim();
+	}
 	const nonFortMillWrestler = (dualItem.matches || [])
 		.flatMap(matchItem => matchItem.wrestlers || [])
 		.find(wrestlerItem => wrestlerItem.team && !/fort mill/i.test(wrestlerItem.team.trim()));
 	if (nonFortMillWrestler) return nonFortMillWrestler.team.trim();
-	if (dualItem.opponent) return dualItem.opponent;
-	if (dualItem.name && dualItem.name.includes(" vs ")) {
-		const candidate = dualItem.name.split(" vs ")[1]?.trim();
-		if (candidate && !/fort mill/i.test(candidate)) return candidate;
-	}
 	return "";
+};
+
+const resolveDualDivision = (dualItem) => {
+	if (!dualItem) return "Varsity";
+	const rawDivision = String(
+		dualItem.division
+		|| (dualItem.matches && dualItem.matches[0] && (dualItem.matches[0].divisionConvert || dualItem.matches[0].division))
+		|| "Varsity"
+	).trim();
+	if (/^jv/i.test(rawDivision)) return "JV";
+	if (/girl|women|woman/i.test(rawDivision)) return "Girls";
+	if (/middle|^ms$/i.test(rawDivision)) return "Middle School";
+	if (/varsity|^hs$/i.test(rawDivision)) return "Varsity";
+	return rawDivision || "Varsity";
+};
+
+const filterDualsByDivision = (dualEvents, selectedDivision) => {
+	if (!selectedDivision || selectedDivision === "All Divisions") {
+		return dualEvents || [];
+	}
+	const target = selectedDivision.trim().toLowerCase();
+	return (dualEvents || []).filter(dualItem => resolveDualDivision(dualItem).toLowerCase() === target);
 };
 
 const parseWeightClassNumeric = (rawWeightClass) => {
@@ -482,52 +509,56 @@ const MatchDetailMatrix = ({ dualEvents }) => {
 				<div style={{ textAlign: "right" }}>DIFF</div>
 			</div>
 			<div className="matrix-table-body">
-				{sortedDuals.map((dualItem, indexVal) => {
-					const isCompleted = dualItem.matches && dualItem.matches.length > 0;
-					const scoreResult = isCompleted ? calculateDualScore(dualItem) : null;
-					
-					let resultValueText = "-";
-					if (isCompleted) {
-						if (scoreResult.teamScore > scoreResult.opponentScore) resultValueText = "W";
-						else if (scoreResult.teamScore < scoreResult.opponentScore) resultValueText = "L";
-						else resultValueText = "T";
-					}
+				{sortedDuals.length === 0 ? (
+					<div className="no-chart-data">No duals recorded for this division.</div>
+				) : (
+					sortedDuals.map((dualItem, indexVal) => {
+						const isCompleted = dualItem.matches && dualItem.matches.length > 0;
+						const scoreResult = isCompleted ? calculateDualScore(dualItem) : null;
+						
+						let resultValueText = "-";
+						if (isCompleted) {
+							if (scoreResult.teamScore > scoreResult.opponentScore) resultValueText = "W";
+							else if (scoreResult.teamScore < scoreResult.opponentScore) resultValueText = "L";
+							else resultValueText = "T";
+						}
 
-					const rawDate = parseEventDate(dualItem.date);
-					const formattedDate = `${String(rawDate.getMonth() + 1).padStart(2, "0")}/${String(rawDate.getDate()).padStart(2, "0")}/${rawDate.getFullYear().toString().substring(2,4)}`;
+						const rawDate = parseEventDate(dualItem.date);
+						const formattedDate = `${String(rawDate.getMonth() + 1).padStart(2, "0")}/${String(rawDate.getDate()).padStart(2, "0")}/${rawDate.getFullYear().toString().substring(2,4)}`;
 
-					const scoreDisplay = isCompleted ? `${scoreResult.teamScore}-${scoreResult.opponentScore}` : "-";
-					
-					let diffDisplay = "-";
-					if (isCompleted) {
-						const difference = scoreResult.teamScore - scoreResult.opponentScore;
-						diffDisplay = (difference >= 0 ? "+" : "") + difference;
-					}
+						const scoreDisplay = isCompleted ? `${scoreResult.teamScore}-${scoreResult.opponentScore}` : "-";
+						
+						let diffDisplay = "-";
+						if (isCompleted) {
+							const difference = scoreResult.teamScore - scoreResult.opponentScore;
+							diffDisplay = (difference >= 0 ? "+" : "") + difference;
+						}
 
-					const isMostRecentCompleted = mostRecentCompletedId && (dualItem.id === mostRecentCompletedId || dualItem._id === mostRecentCompletedId);
+						const isMostRecentCompleted = mostRecentCompletedId && (dualItem.id === mostRecentCompletedId || dualItem._id === mostRecentCompletedId);
 
-					return (
-						<div 
-							key={dualItem.id || indexVal} 
-							className={`matrix-table-row ${isMostRecentCompleted ? "active-state-dual" : ""}`}
-							onClick={() => {
-								const targetId = dualItem.id || dualItem._id;
-								if (targetId) {
-									window.location.href = `/portal/dual.html?id=${targetId}`;
-								}
-							}}
-							style={{ cursor: "pointer" }}
-						>
-							<div>{formattedDate}</div>
-							<div className="opponent-name-cell">{extractOpponentName(dualItem)}</div>
-							<div className={`result-badge-cell ${resultValueText.toLowerCase()}`}>{resultValueText}</div>
-							<div className="score-cell-val" style={{ textAlign: "right" }}>{scoreDisplay}</div>
-							<div className={`score-cell-val ${isCompleted ? (scoreResult.teamScore >= scoreResult.opponentScore ? "positive-val" : "negative-val") : ""}`} style={{ textAlign: "right" }}>
-								{diffDisplay}
+						return (
+							<div 
+								key={dualItem.id || indexVal} 
+								className={`matrix-table-row ${isMostRecentCompleted ? "active-state-dual" : ""}`}
+								onClick={() => {
+									const targetId = dualItem.id || dualItem._id;
+									if (targetId) {
+										window.location.href = `/portal/dual.html?id=${targetId}`;
+									}
+								}}
+								style={{ cursor: "pointer" }}
+							>
+								<div>{formattedDate}</div>
+								<div className="opponent-name-cell">{extractOpponentName(dualItem)}</div>
+								<div className={`result-badge-cell ${resultValueText.toLowerCase()}`}>{resultValueText}</div>
+								<div className="score-cell-val" style={{ textAlign: "right" }}>{scoreDisplay}</div>
+								<div className={`score-cell-val ${isCompleted ? (scoreResult.teamScore >= scoreResult.opponentScore ? "positive-val" : "negative-val") : ""}`} style={{ textAlign: "right" }}>
+									{diffDisplay}
+								</div>
 							</div>
-						</div>
-					);
-				})}
+						);
+					})
+				)}
 			</div>
 		</div>
 	);
@@ -973,6 +1004,7 @@ const DualReport = () => {
 	const [loggedInUser, setLoggedInUser] = useState(null);
 	const [duals, setDuals] = useState([]);
 	const [selectedSeason, setSelectedSeason] = useState(seasonOptions[1].name);
+	const [selectedDivision, setSelectedDivision] = useState("Varsity");
 	const [activeView, setActiveView] = useState("overview");
 
 	useEffect(() => {
@@ -1003,6 +1035,8 @@ const DualReport = () => {
 			});
 	}, [selectedSeason]);
 
+	const filteredDuals = filterDualsByDivision(duals, selectedDivision);
+
 	const {
 		completedDuals,
 		totalWinsCount,
@@ -1012,7 +1046,7 @@ const DualReport = () => {
 		winPercentageRatio,
 		netPointsDifferenceVal,
 		nextUpcomingDual
-	} = calculateSeasonKpiMetrics(duals);
+	} = calculateSeasonKpiMetrics(filteredDuals);
 
 	return (
 		<div className="page">
@@ -1035,7 +1069,7 @@ const DualReport = () => {
 							<h1>Duals Overview</h1>
 						</header>
 
-						<div style={{ display: 'flex', justifyContent: 'center', margin: '20px 0' }}>
+						<div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '20px', margin: '20px 0', flexWrap: 'wrap' }}>
 							<div className="season-selector-wrapper">
 								<select 
 									value={selectedSeason} 
@@ -1046,6 +1080,23 @@ const DualReport = () => {
 									{seasonOptions.map(optionItem => (
 										<option key={optionItem.name} value={optionItem.name}>{optionItem.name}</option>
 									))}
+								</select>
+							</div>
+
+							<div className="division-selector-wrapper" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+								<label htmlFor="division-select-dropdown" className="control-label" style={{ margin: 0 }}>Division:</label>
+								<select
+									id="division-select-dropdown"
+									value={selectedDivision}
+									onChange={(changeEvent) => setSelectedDivision(changeEvent.target.value)}
+									aria-label="Filter Division"
+									className="season-dropdown-select division-dropdown-select"
+								>
+									<option value="Varsity">Varsity</option>
+									<option value="JV">JV</option>
+									<option value="Middle School">Middle School</option>
+									<option value="Girls">Girls</option>
+									<option value="All Divisions">All Divisions</option>
 								</select>
 							</div>
 						</div>
@@ -1069,9 +1120,9 @@ const DualReport = () => {
 
 									<div className="report-kpi-card">
 										<span className="kpi-label">SEASON</span>
-										<span className="kpi-value-text Russo">{completedDuals.length} / {duals.length - completedDuals.length}</span>
+										<span className="kpi-value-text Russo">{completedDuals.length} / {filteredDuals.length - completedDuals.length}</span>
 										<span className="kpi-sub-text">
-											{nextUpcomingDual ? `Next: ${nextUpcomingDual.opponent}` : "Season Complete"}
+											{nextUpcomingDual ? `Next: ${extractOpponentName(nextUpcomingDual)}` : "Season Complete"}
 										</span>
 									</div>
 								</div>
@@ -1079,21 +1130,21 @@ const DualReport = () => {
 								<div className="report-charts-row">
 									<div className="report-chart-card">
 										<h3 className="chart-card-title">Dual Meets Overview</h3>
-										<DualsPieChart dualEvents={duals} />
+										<DualsPieChart dualEvents={filteredDuals} />
 									</div>
 									<div className="report-chart-card">
 										<h3 className="chart-card-title">Points Overview</h3>
-										<PointsPieChart dualEvents={duals} />
+										<PointsPieChart dualEvents={filteredDuals} />
 									</div>
 								</div>
 
 								<div className="report-matrix-section">
 									<h3 className="matrix-section-title">Duals</h3>
-									<MatchDetailMatrix dualEvents={duals} />
+									<MatchDetailMatrix dualEvents={filteredDuals} />
 								</div>
 							</>
 						) : activeView === "weight_classes" ? (
-							<WeightClassOverview dualEvents={duals} />
+							<WeightClassOverview dualEvents={filteredDuals} />
 						) : null}
 
 					</div>

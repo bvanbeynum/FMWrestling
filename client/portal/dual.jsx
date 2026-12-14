@@ -155,14 +155,25 @@ const Dual = () => {
 	const loadDualData = (eventRecord) => {
 		setDualId(eventRecord.id || eventRecord._id);
 		
-		const nonFortMillWrestler = (eventRecord.matches || [])
-			.flatMap(matchItem => matchItem.wrestlers || [])
-			.find(wrestlerItem => wrestlerItem.team && !/fort mill/i.test(wrestlerItem.team.trim()));
-		let opponentName = nonFortMillWrestler ? nonFortMillWrestler.team.trim() : (eventRecord.opponent || "");
-		if (!opponentName && eventRecord.name && eventRecord.name.includes(" vs ")) {
-			const candidateOpponent = eventRecord.name.split(" vs ")[1]?.trim();
-			if (candidateOpponent && !/fort mill/i.test(candidateOpponent)) {
-				opponentName = candidateOpponent;
+		let opponentName = "";
+		if (eventRecord.name) {
+			const nameParts = String(eventRecord.name).split(/\s+vs\.?\s+/i);
+			if (nameParts.length >= 2) {
+				const candidateOpponent = nameParts.map(part => part.trim()).find(part => part && !/fort mill/i.test(part));
+				if (candidateOpponent) {
+					opponentName = candidateOpponent;
+				}
+			}
+		}
+		if (!opponentName && eventRecord.opponent && !/fort mill/i.test(String(eventRecord.opponent).trim())) {
+			opponentName = String(eventRecord.opponent).trim();
+		}
+		if (!opponentName) {
+			const nonFortMillWrestler = (eventRecord.matches || [])
+				.flatMap(matchItem => matchItem.wrestlers || [])
+				.find(wrestlerItem => wrestlerItem.team && !/fort mill/i.test(wrestlerItem.team.trim()));
+			if (nonFortMillWrestler) {
+				opponentName = nonFortMillWrestler.team.trim();
 			}
 		}
 		setOpponent(opponentName);
@@ -216,9 +227,11 @@ const Dual = () => {
 							totalGeminiSteps: data.totalGeminiSteps || 3
 						});
 					} else if (data.status === "completed") {
+						const resolvedDivision = division || "Varsity";
 						const parsedMatches = ((data.stats && data.stats.matches) || []).map(match => ({
 							...match,
-							weightClass: normalizeWeightClass(match.weightClass)
+							weightClass: normalizeWeightClass(match.weightClass),
+							division: resolvedDivision
 						}));
 						const fileName = data.fileName || "";
 
@@ -235,15 +248,19 @@ const Dual = () => {
 						setIsStarted(true);
 
 						const combinedDateTime = buildUnshiftedIsoDateTime(dualDate, dualTime);
+						const trimmedOpponent = (opponent || "").trim();
 
 						const cleanedMatches = parsedMatches.map(match => ({
 							...match,
 							weightClass: normalizeWeightClass(match.weightClass),
-							division: match.division || division || "Varsity",
-							wrestlers: (match.wrestlers || []).map(wrestler => ({
-								...wrestler,
-								team: wrestler.team.toLowerCase() === "fort mill" ? "Fort Mill" : (opponent || "Visitor")
-							}))
+							division: resolvedDivision,
+							wrestlers: (match.wrestlers || []).map(wrestler => {
+								const isFortMill = wrestler && wrestler.team && /fort mill/i.test(wrestler.team.trim());
+								return {
+									...wrestler,
+									team: isFortMill ? "Fort Mill" : (trimmedOpponent || wrestler.team || "Visitor")
+								};
+							})
 						}));
 
 						const dualData = {
@@ -251,7 +268,8 @@ const Dual = () => {
 							sqlId: dual?.sqlId ?? null,
 							eventType: "Dual",
 							eventSystem: "WrestlingPortal",
-							name: `Fort Mill vs ${opponent}`,
+							division: resolvedDivision,
+							name: `Fort Mill vs ${trimmedOpponent}`,
 							imagePath: fileName || null,
 							date: combinedDateTime,
 							matches: cleanedMatches
@@ -462,12 +480,20 @@ const Dual = () => {
 	const handleSave = () => {
 		setIsLoading(true);
 		const combinedDateTime = buildUnshiftedIsoDateTime(dualDate, dualTime);
+		const resolvedDivision = division || "Varsity";
+		const trimmedOpponent = (opponent || "").trim();
 
 		const cleanedMatches = matches.map(matchItem => ({
 			...matchItem,
 			weightClass: normalizeWeightClass(matchItem.weightClass),
-			division: matchItem.division || division || "Varsity",
-			wrestlers: (matchItem.wrestlers || [])
+			division: resolvedDivision,
+			wrestlers: (matchItem.wrestlers || []).map(wrestler => {
+				const isFortMill = wrestler && wrestler.team && /fort mill/i.test(wrestler.team.trim());
+				return {
+					...wrestler,
+					team: isFortMill ? "Fort Mill" : (trimmedOpponent || wrestler.team || "Visitor")
+				};
+			})
 		}));
 
 		const eventRecordPayload = {
@@ -475,7 +501,8 @@ const Dual = () => {
 			sqlId: dual?.sqlId ?? null,
 			eventType: "Dual",
 			eventSystem: "WrestlingPortal",
-			name: `Fort Mill vs ${opponent}`,
+			division: resolvedDivision,
+			name: `Fort Mill vs ${trimmedOpponent}`,
 			date: combinedDateTime,
 			imagePath: imagePath ? imagePath.replace("/media/temp/", "") : null,
 			matches: cleanedMatches

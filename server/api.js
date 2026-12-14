@@ -2391,6 +2391,17 @@ ${ JSON.stringify({ mode: mode || "ai", weightClasses: weightClasses }) }
 				return output;
 			}
 
+			try {
+				const teamEventResponse = await client.get(`${ serverPath }/data/teamevent?eventid=${ eventRecord.id || eventRecord._id || targetId }`);
+				const linkedTeamEvent = (teamEventResponse && teamEventResponse.body && teamEventResponse.body.teamEvents && teamEventResponse.body.teamEvents[0]) || null;
+				if (linkedTeamEvent && linkedTeamEvent.division) {
+					eventRecord.division = linkedTeamEvent.division;
+				}
+			}
+			catch (teamEventError) {
+				console.warn("Error loading linked teamevent division in dualLoad:", teamEventError.message);
+			}
+
 			output.data.dual = eventRecord;
 		}
 		catch (error) {
@@ -2740,11 +2751,38 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 		const output = {};
 
 		try {
+			let resolvedDivision = (eventRecord && eventRecord.division)
+				|| (eventRecord && Array.isArray(eventRecord.matches) && eventRecord.matches.find(match => match && match.division)?.division)
+				|| null;
+			if (!resolvedDivision && eventRecord && eventRecord.id) {
+				try {
+					const existingTeamEventRes = await client.get(`${ serverPath }/data/teamevent?eventid=${ eventRecord.id }`);
+					const existingTeamEvent = (existingTeamEventRes && existingTeamEventRes.body && existingTeamEventRes.body.teamEvents && existingTeamEventRes.body.teamEvents[0]) || null;
+					if (existingTeamEvent && existingTeamEvent.division) {
+						resolvedDivision = existingTeamEvent.division;
+					}
+				} catch (divisionLookupError) {
+					console.warn("Error resolving linked teamevent division in dualSave:", divisionLookupError.message);
+				}
+			}
+			const fallbackDivision = resolvedDivision || "Varsity";
+
 			// Look up wrestlers referenced in the dual matches to enrich their SQL ID, rating, and deviation
 			if (eventRecord && Array.isArray(eventRecord.matches)) {
+				const resolvedOpponentTeam = extractOpponentTeam({ name: eventRecord.name, opponent: eventRecord.opponent });
 				for (const match of eventRecord.matches) {
 					if (match && match.weightClass !== undefined && match.weightClass !== null) {
 						match.weightClass = normalizeDualWeightClass(match.weightClass);
+					}
+					if (match && !match.division) {
+						match.division = fallbackDivision;
+					}
+					if (resolvedOpponentTeam && match && Array.isArray(match.wrestlers)) {
+						for (const wrestler of match.wrestlers) {
+							if (wrestler && (!wrestler.team || !/fort mill/i.test(String(wrestler.team).trim()))) {
+								wrestler.team = resolvedOpponentTeam;
+							}
+						}
 					}
 				}
 
@@ -2848,7 +2886,7 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 						continue;
 					}
 
-					const matchDivision = match.division || (eventRecord && eventRecord.division) || "Varsity";
+					const matchDivision = match.division || fallbackDivision;
 
 					for (const wrestler of match.wrestlers) {
 						// Skip forfeits or unlinked wrestlers without a wrestlerId
@@ -2958,6 +2996,9 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 						}
 						if (eventName) {
 							teamEventUpdate.name = eventName;
+						}
+						if (resolvedDivision) {
+							teamEventUpdate.division = resolvedDivision;
 						}
 						if (Object.keys(teamEventUpdate).length > 1) {
 							await client.post(`${ serverPath }/data/teamevent`).send({ teamEvent: teamEventUpdate }).then();
@@ -3174,17 +3215,48 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 							name: teamEvent.name || linkedEvent.name,
 							location: teamEvent.location !== undefined ? teamEvent.location : linkedEvent.location
 						};
+						const resolvedOpponentTeam = extractOpponentTeam({ name: eventUpdate.name });
+						if (Array.isArray(linkedEvent.matches) && linkedEvent.matches.length > 0 && (teamEvent.division || resolvedOpponentTeam)) {
+							eventUpdate.matches = linkedEvent.matches.map(match => {
+								const updatedMatch = {
+									...match,
+									...(teamEvent.division ? { division: teamEvent.division } : {})
+								};
+								if (resolvedOpponentTeam && Array.isArray(match.wrestlers)) {
+									updatedMatch.wrestlers = match.wrestlers.map(wrestler => {
+										const isFortMill = wrestler && wrestler.team && /fort mill/i.test(String(wrestler.team).trim());
+										return isFortMill ? wrestler : { ...wrestler, team: resolvedOpponentTeam };
+									});
+								}
+								return updatedMatch;
+							});
+						}
 						await client.post(`${ serverPath }/data/event`).send({ event: eventUpdate });
 
 						const linkedWrestlerEventsResponse = await client.get(`${ serverPath }/data/wrestlerevent?systemid=${ teamEvent.eventId }`);
 						const linkedWrestlerEvents = (linkedWrestlerEventsResponse && linkedWrestlerEventsResponse.body && linkedWrestlerEventsResponse.body.wrestlerEvents) || [];
 						for (const linkedWrestlerEvent of linkedWrestlerEvents) {
+							const isFortMillWrestler = /fort mill/i.test(String(linkedWrestlerEvent.team || "").trim());
+							const wrestlerEventUpdate = {
+								id: linkedWrestlerEvent.id || linkedWrestlerEvent._id,
+								date: eventUpdate.date,
+								name: eventUpdate.name
+							};
+							if (resolvedOpponentTeam && !isFortMillWrestler) {
+								wrestlerEventUpdate.team = resolvedOpponentTeam;
+							}
+							if (teamEvent.division) {
+								wrestlerEventUpdate.division = teamEvent.division;
+							}
+							if (Array.isArray(linkedWrestlerEvent.matches) && (teamEvent.division || (resolvedOpponentTeam && isFortMillWrestler))) {
+								wrestlerEventUpdate.matches = linkedWrestlerEvent.matches.map(match => ({
+									...match,
+									...(teamEvent.division ? { division: teamEvent.division } : {}),
+									...(resolvedOpponentTeam && isFortMillWrestler ? { vsTeam: resolvedOpponentTeam } : {})
+								}));
+							}
 							await client.post(`${ serverPath }/data/wrestlerevent`).send({
-								wrestlerEvent: {
-									id: linkedWrestlerEvent.id || linkedWrestlerEvent._id,
-									date: eventUpdate.date,
-									name: eventUpdate.name
-								}
+								wrestlerEvent: wrestlerEventUpdate
 							});
 						}
 					}
@@ -3237,10 +3309,16 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 		output.data.seasonName = `${shortStart}-${shortEnd}`;
 
 		let eventIds = [];
+		const divisionByEventId = new Map();
 		try {
 			const clientResponse = await client.get(`${ serverPath }/data/teamevent?eventtype=Dual&startdate=${prevSeasonStart}&enddate=${endDate}`);
-			const teamEvents = clientResponse.body.teamEvents;
+			const teamEvents = clientResponse.body.teamEvents || [];
 			eventIds = teamEvents.map(teamEvent => teamEvent.eventId);
+			teamEvents.forEach(teamEvent => {
+				if (teamEvent && teamEvent.eventId && teamEvent.division) {
+					divisionByEventId.set(String(teamEvent.eventId), teamEvent.division);
+				}
+			});
 		}
 		catch (error) {
 			output.status = 561;
@@ -3252,7 +3330,16 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 			const clientResponse = await client.get(`${ serverPath }/data/event?ids=${ encodeURIComponent(JSON.stringify(eventIds)) }`);
 			const allSeasonEvents = clientResponse.body.events || [];
 
-			output.data.events = allSeasonEvents.filter(event => new Date(event.date) >= new Date(startDate) && event.date <= endDate);
+			output.data.events = allSeasonEvents
+				.filter(event => new Date(event.date) >= new Date(startDate) && event.date <= endDate)
+				.map(event => {
+					const eventIdStr = String(event.id || event._id || "");
+					const firstMatchDivision = (event.matches && event.matches[0] && (event.matches[0].divisionConvert || event.matches[0].division)) || null;
+					return {
+						...event,
+						division: divisionByEventId.get(eventIdStr) || event.division || firstMatchDivision || "Varsity"
+					};
+				});
 			output.data.hasPreviousSeasonData = allSeasonEvents.filter(event => new Date(event.date) <= new Date(prevSeasonEnd)).length > 0;
 		}
 		catch (error) {

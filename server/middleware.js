@@ -44,6 +44,18 @@ export default router;
 
 export const extractOpponentTeam = (eventRecord) => {
 	if (!eventRecord) return "";
+	if (eventRecord.name) {
+		const nameParts = String(eventRecord.name).split(/\s+vs\.?\s+/i);
+		if (nameParts.length >= 2) {
+			const candidateOpponent = nameParts.map(part => part.trim()).find(part => part && !/fort mill/i.test(part));
+			if (candidateOpponent) {
+				return candidateOpponent;
+			}
+		}
+	}
+	if (eventRecord.opponent && !/fort mill/i.test(String(eventRecord.opponent).trim())) {
+		return String(eventRecord.opponent).trim();
+	}
 	const eventMatches = eventRecord.matches || [];
 	for (let matchIndex = 0; matchIndex < eventMatches.length; matchIndex++) {
 		const matchItem = eventMatches[matchIndex];
@@ -53,13 +65,6 @@ export const extractOpponentTeam = (eventRecord) => {
 			if (wrestlerItem && wrestlerItem.team && !/fort mill/i.test(wrestlerItem.team.trim())) {
 				return wrestlerItem.team.trim();
 			}
-		}
-	}
-	if (eventRecord.name && eventRecord.name.includes(" vs ")) {
-		const nameParts = eventRecord.name.split(" vs ");
-		const candidateOpponent = nameParts[1] ? nameParts[1].trim() : "";
-		if (candidateOpponent && !/fort mill/i.test(candidateOpponent)) {
-			return candidateOpponent;
 		}
 	}
 	return "";
