@@ -78,6 +78,17 @@ const normalizeDualWeightClass = (rawWeightClass) => {
 	return trimmed.replace(/\s*lbs?\.?$/i, "").trim();
 };
 
+const parseWeightClass = (rawWeightClass) => {
+	if (rawWeightClass === undefined || rawWeightClass === null) return null;
+	const rawString = String(rawWeightClass).trim();
+	if (!rawString) return null;
+	if (/\b(?:hwt|hvwt|heavy\s*weight)\b/i.test(rawString)) return "285";
+	const standardMatch = rawString.match(/(?:^|\D)(106|113|120|126|132|138|144|150|157|165|175|190|215|285)(?:\D|$)/);
+	if (standardMatch) return standardMatch[1];
+	const numericMatch = rawString.match(/\d{2,3}/);
+	return numericMatch ? numericMatch[0] : null;
+};
+
 const api = {
 
 	setRequestVars: (protocol, host) => {
@@ -1469,7 +1480,7 @@ const api = {
 						: /(jv|junior varsity)/i.test(wrestler.schoolDivision) ? "JV"
 						: /(ms|middle school)/i.test(wrestler.schoolDivision) ? "MS"
 						: (wrestler.schoolDivision || "").trim(),
-					weightClass: (wrestler.schoolWeightClass || wrestler.lastWeightClass).replace("lbs", "").trim(),
+					weightClass: parseWeightClass(wrestler.schoolWeightClass) || parseWeightClass(wrestler.lastWeightClass) || "",
 					rating: wrestler.rating,
 					deviation: wrestler.deviation
 				}))
@@ -1554,7 +1565,7 @@ const api = {
 						: /(jv|junior varsity)/i.test(wrestler.schoolDivision) ? "JV"
 						: /(ms|middle school)/i.test(wrestler.schoolDivision) ? "MS"
 						: (wrestler.schoolDivision || "").trim(),
-					weightClass: (wrestler.schoolWeightClass || wrestler.lastWeightClass).replace("lbs", "").trim(),
+					weightClass: parseWeightClass(wrestler.schoolWeightClass) || parseWeightClass(wrestler.lastWeightClass) || "",
 					rating: wrestler.rating,
 					deviation: wrestler.deviation
 				}))
@@ -1566,7 +1577,7 @@ const api = {
 			const allEvents = wrestlerEvents
 				.filter(event => 
 					new Date(event.date) >= seasonStart // Event within the last school year
-					&& event.matches && event.matches.some(match => match.weightClass && !isNaN(match.weightClass.replace("lbs", "").trim())) // Has a numeric weight class
+					&& event.matches && event.matches.some(match => Boolean(parseWeightClass(match.weightClass))) // Has a numeric weight class
 					&& outputWrestlers.some(wrestler => wrestler.id == event.wrestlerId) // Has a wrestler from the filtered wrestlers
 				)
 				.map(event => ({
@@ -1574,7 +1585,7 @@ const api = {
 					name: event.name,
 					date: new Date(event.date),
 					wrestlerId: event.wrestlerId,
-					wrestlerWeightClass: event.matches && event.matches.length > 0 && event.matches[0].weightClass ? event.matches[0].weightClass.replace("lbs", "").trim() : null
+					wrestlerWeightClass: (event.matches || []).map(match => parseWeightClass(match.weightClass)).find(Boolean) || parseWeightClass(event.weightClass) || null
 				})),
 				teamEvents = [...new Set(allEvents.map(event => event.lookupKey))].map(eventKey => 
 					allEvents.filter(event => event.lookupKey == eventKey)
@@ -5358,7 +5369,7 @@ Instructions for response:
 				for (let matchIndex = 0; matchIndex < eventMatches.length; matchIndex++) {
 					const matchItem = eventMatches[matchIndex];
 					const divisionConverted = matchItem.divisionConvert || matchItem.division || wrestlerEventRecord.division || "Varsity";
-					const weightClass = normalizeDualWeightClass(matchItem.weightClass || wrestlerEventRecord.weightClass || "") || "";
+					const weightClass = parseWeightClass(matchItem.weightClass) || parseWeightClass(wrestlerEventRecord.weightClass) || normalizeDualWeightClass(matchItem.weightClass || wrestlerEventRecord.weightClass || "") || "";
 					const roundName = matchItem.round || "";
 					const winType = matchItem.winType || "";
 					const opponentName = matchItem.vs || "";

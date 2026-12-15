@@ -9,6 +9,17 @@ const standardWeightClasses = [
 	"150", "157", "165", "175", "190", "215", "285"
 ];
 
+const parseWeightClass = (rawWeightClass) => {
+	if (!rawWeightClass) return null;
+	const rawString = rawWeightClass.toString().trim();
+	if (!rawString) return null;
+	if (/\b(?:hwt|hvwt|heavy\s*weight)\b/i.test(rawString)) return "285";
+	const standardMatch = rawString.match(/(?:^|\D)(106|113|120|126|132|138|144|150|157|165|175|190|215|285)(?:\D|$)/);
+	if (standardMatch) return standardMatch[1];
+	const numericMatch = rawString.match(/\d{2,3}/);
+	return numericMatch ? numericMatch[0] : null;
+};
+
 const evaluateBoutOutcome = (homeCandidate, opponentCandidate) => {
 	if (!homeCandidate && !opponentCandidate) {
 		return { projectedPoints: 0, projectedOutcome: "OPEN 0" };
@@ -406,11 +417,10 @@ const OpponentPlan = () => {
 																		return;
 																	}
 
-																	const cleanWeight = (matchRecord.weightClass || eventRecord.weightClass || wrestler.lastWeightClass || "")
-																		.toString()
-																		.replace("lbs", "")
-																		.trim();
-																	if (!standardWeightClasses.includes(cleanWeight)) {
+																	const cleanWeight = parseWeightClass(matchRecord.weightClass)
+																		|| parseWeightClass(eventRecord.weightClass)
+																		|| parseWeightClass(wrestler.lastWeightClass);
+																	if (!cleanWeight || !standardWeightClasses.includes(cleanWeight)) {
 																		return;
 																	}
 
@@ -596,18 +606,16 @@ const OpponentPlan = () => {
 														const varsityMatchesWithWeight = (eventRecord.matches || []).filter(matchRecord => {
 															const rawDivision = (matchRecord.divisionConvert || matchRecord.division || eventRecord.divisionConvert || eventRecord.division || "").trim();
 															const isVarsity = /(varsity|hs|high school)/i.test(rawDivision) && !/jv|junior|ms|middle|girls/i.test(rawDivision);
-															const cleanWeight = (matchRecord.weightClass || eventRecord.weightClass || "").toString().replace("lbs", "").trim();
-															return isVarsity && standardWeightClasses.includes(cleanWeight);
+															const cleanWeight = parseWeightClass(matchRecord.weightClass) || parseWeightClass(eventRecord.weightClass);
+															return isVarsity && Boolean(cleanWeight) && standardWeightClasses.includes(cleanWeight);
 														});
 
 														if (varsityMatchesWithWeight.length === 0) {
 															return;
 														}
 
-														const matchedWeightClass = (varsityMatchesWithWeight[0].weightClass || eventRecord.weightClass || "")
-															.toString()
-															.replace("lbs", "")
-															.trim();
+														const matchedWeightClass = parseWeightClass(varsityMatchesWithWeight[0].weightClass)
+															|| parseWeightClass(eventRecord.weightClass);
 														const dateKey = eventRecord.parsedDate.toISOString().slice(0, 10);
 														const lookupKey = `${dateKey}|${eventRecord.name}`;
 

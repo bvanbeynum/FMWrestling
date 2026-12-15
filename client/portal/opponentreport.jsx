@@ -6,6 +6,28 @@ import "./include/opponentreport.css";
 
 const standardWeightClasses = ["106", "113", "120", "126", "132", "138", "144", "150", "157", "165", "175", "190", "215", "285"];
 
+const parseWeightClass = (rawWeightClass) => {
+	if (!rawWeightClass) return null;
+	const rawString = rawWeightClass.toString().trim();
+	if (!rawString) return null;
+	if (/\b(?:hwt|hvwt|heavy\s*weight)\b/i.test(rawString)) return "285";
+	const standardMatch = rawString.match(/(?:^|\D)(106|113|120|126|132|138|144|150|157|165|175|190|215|285)(?:\D|$)/);
+	if (standardMatch) return standardMatch[1];
+	const numericMatch = rawString.match(/\d{2,3}/);
+	return numericMatch ? numericMatch[0] : null;
+};
+
+const getEventWeightClass = (eventItem) => {
+	if (!eventItem) return null;
+	const directWeight = parseWeightClass(eventItem.weightClass);
+	if (directWeight) return directWeight;
+	for (const matchItem of (eventItem.matches || [])) {
+		const matchWeight = parseWeightClass(matchItem.weightClass);
+		if (matchWeight) return matchWeight;
+	}
+	return null;
+};
+
 const parseDateValue = (dateInput) => {
 	if (!dateInput) return null;
 	if (dateInput instanceof Date) return dateInput;
@@ -26,6 +48,16 @@ const matchesDivision = (rawDivision, targetDivision) => {
 		return /(ms|middle school|junior high)/i.test(cleanDiv);
 	}
 	return cleanDiv.toLowerCase() === targetDivision.toLowerCase();
+};
+
+const eventMatchesDivision = (eventItem, targetDivision) => {
+	const eventDivision = eventItem.divisionConvert || eventItem.division;
+	if (eventDivision && matchesDivision(eventDivision, targetDivision)) return true;
+
+	return (eventItem.matches || []).some(matchItem => {
+		const matchDivision = matchItem.divisionConvert || eventItem.divisionConvert || matchItem.division;
+		return matchDivision && matchesDivision(matchDivision, targetDivision);
+	});
 };
 
 const StatusBadgeWithTooltip = ({ statusLabel, winPercentage }) => {
@@ -190,14 +222,7 @@ const OpponentReport = () => {
 	const qualifiedWrestlers = loadedWrestlers.filter(wrestlerItem => {
 		return inSeasonWrestlerEvents.some(eventItem => {
 			if (eventItem.wrestlerId !== wrestlerItem.id) return false;
-
-			const eventDivision = eventItem.divisionConvert || eventItem.division;
-			if (eventDivision && matchesDivision(eventDivision, selectedDivision)) return true;
-
-			return (eventItem.matches || []).some(matchItem => {
-				const matchDivision = matchItem.divisionConvert || eventItem.divisionConvert || matchItem.division;
-				return matchDivision && matchesDivision(matchDivision, selectedDivision);
-			});
+			return eventMatchesDivision(eventItem, selectedDivision);
 		});
 	});
 
@@ -243,21 +268,38 @@ const OpponentReport = () => {
 		.slice(0, 10)
 		.map(wrestlerItem => {
 			const wrestlerEventsList = inSeasonWrestlerEvents.filter(eventItem => eventItem.wrestlerId === wrestlerItem.id);
-			
+			const sortedWrestlerEvents = [...wrestlerEventsList].sort((eventA, eventB) => parseDateValue(eventB.date) - parseDateValue(eventA.date));
+
 			const wrestledFortMill = wrestlerEventsList.some(eventItem => 
 				(eventItem.matches || []).some(matchItem => matchItem.isVsFortMill || (matchItem.vsTeam && /fort mill/i.test(matchItem.vsTeam)))
 			);
 
 			let wrestlerLastEvent = null;
-			if (wrestlerEventsList.length > 0) {
-				const sortedEvents = wrestlerEventsList.sort((eventA, eventB) => parseDateValue(eventB.date) - parseDateValue(eventA.date));
-				wrestlerLastEvent = sortedEvents[0];
+			if (sortedWrestlerEvents.length > 0) {
+				wrestlerLastEvent = sortedWrestlerEvents[0];
 			} else if (wrestlerItem.lastEvent) {
 				wrestlerLastEvent = wrestlerItem.lastEvent;
 			}
 
+			const divisionEvents = sortedWrestlerEvents.filter(eventItem => eventMatchesDivision(eventItem, selectedDivision));
+			let wrestlerWeightClass = null;
+			for (const eventItem of divisionEvents) {
+				wrestlerWeightClass = getEventWeightClass(eventItem);
+				if (wrestlerWeightClass) break;
+			}
+			if (!wrestlerWeightClass) {
+				for (const eventItem of sortedWrestlerEvents) {
+					wrestlerWeightClass = getEventWeightClass(eventItem);
+					if (wrestlerWeightClass) break;
+				}
+			}
+			if (!wrestlerWeightClass) {
+				wrestlerWeightClass = parseWeightClass(wrestlerItem.lastWeightClass);
+			}
+
 			return {
 				...wrestlerItem,
+				weightClass: wrestlerWeightClass,
 				wrestledFortMill,
 				lastEvent: wrestlerLastEvent
 			};
@@ -279,8 +321,10 @@ const OpponentReport = () => {
 		if (!wrestlerItem) return;
 
 		(eventItem.matches || []).forEach(matchItem => {
-			const rawWeight = (matchItem.weightClass || eventItem.weightClass || wrestlerItem.lastWeightClass || "").toString().replace("lbs", "").trim();
-			if (!standardWeightClasses.includes(rawWeight)) return;
+			const rawWeight = parseWeightClass(matchItem.weightClass)
+				|| parseWeightClass(eventItem.weightClass)
+				|| parseWeightClass(wrestlerItem.lastWeightClass);
+			if (!rawWeight || !standardWeightClasses.includes(rawWeight)) return;
 
 			const weightClassEntry = weightClassDataMap[rawWeight];
 			if (!weightClassEntry.wrestlerMap[wrestlerItem.id]) {
@@ -490,6 +534,7 @@ const OpponentReport = () => {
 													<tr>
 														<th>#</th>
 														<th className="tableHeaderLeftAlign">Wrestler Name</th>
+														<th>Weight Class</th>
 														<th>Rating</th>
 														<th>Wrestled Fort Mill</th>
 														<th className="tableHeaderLeftAlign">Last Event</th>
@@ -498,7 +543,7 @@ const OpponentReport = () => {
 												<tbody>
 													{topWrestlersList.length === 0 ? (
 														<tr>
-															<td colSpan="5" className="no-leaderboard-data">No qualified wrestlers found for this division & season.</td>
+															<td colSpan="6" className="no-leaderboard-data">No qualified wrestlers found for this division & season.</td>
 														</tr>
 													) : (
 														topWrestlersList.map((wrestlerItem, rankIndex) => (
@@ -519,6 +564,7 @@ const OpponentReport = () => {
 																		</span>
 																	) : null }
 																</td>
+																<td className="metric-cell">{wrestlerItem.weightClass ? `${wrestlerItem.weightClass} lbs` : "N/A"}</td>
 																<td className="metric-cell">{wrestlerItem.rating ? Math.round(wrestlerItem.rating) : "N/A"}</td>
 																<td>
 																	{wrestlerItem.wrestledFortMill ? (
@@ -559,7 +605,7 @@ const OpponentReport = () => {
 															</a>
 														</div>
 														<span className="mobile-rating-badge">
-															Rating: {wrestlerItem.rating ? Math.round(wrestlerItem.rating) : "N/A"}
+															{wrestlerItem.weightClass ? `${wrestlerItem.weightClass} lbs · ` : ""}Rating: {wrestlerItem.rating ? Math.round(wrestlerItem.rating) : "N/A"}
 														</span>
 													</div>
 													<div className="mobile-card-footer">
