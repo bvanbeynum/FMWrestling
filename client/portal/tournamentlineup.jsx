@@ -12,6 +12,12 @@ const TournamentLineup = () => {
 	const [loggedInUser, setLoggedInUser] = useState(null);
 	const [seasonName, setSeasonName] = useState("");
 	const [wrestlers, setWrestlers] = useState([]);
+	const [schools, setSchools] = useState([]);
+	const [selectedTeamIds, setSelectedTeamIds] = useState([]);
+	const [draftTeamIds, setDraftTeamIds] = useState([]);
+	const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
+	const [teamPickerSearch, setTeamPickerSearch] = useState("");
+	const [isGeneratingMatchUps, setIsGeneratingMatchUps] = useState(false);
 	const [autoFillLineup, setAutoFillLineup] = useState({});
 	const [selectedLineup, setSelectedLineup] = useState({});
 	const [pickerWeightClass, setPickerWeightClass] = useState(null);
@@ -40,7 +46,11 @@ const TournamentLineup = () => {
 				const initialAutoFill = payload.autoFillLineup || {};
 				setLoggedInUser(payload.loggedInUser || null);
 				setSeasonName(payload.seasonName || "");
-				setWrestlers(payload.wrestlers || []);
+				setSchools(payload.schools || []);
+				setWrestlers((payload.wrestlers || []).map((wrestlerItem) => ({
+					...wrestlerItem,
+					matchUps: wrestlerItem.matchUps || []
+				})));
 				setAutoFillLineup(initialAutoFill);
 				setSelectedLineup({ ...initialAutoFill });
 				setPageActive(true);
@@ -52,18 +62,24 @@ const TournamentLineup = () => {
 			});
 	}, []);
 
-	// --- Close Picker Modal on Escape ---
+	// --- Close Picker Modals on Escape ---
 	useEffect(() => {
-		if (!pickerWeightClass) return;
+		if (!pickerWeightClass && !isTeamModalOpen) return;
 		const handleKeyDown = (keyEvent) => {
 			if (keyEvent.key === "Escape") {
-				setPickerWeightClass(null);
-				setPickerSearch("");
+				if (pickerWeightClass) {
+					setPickerWeightClass(null);
+					setPickerSearch("");
+				}
+				if (isTeamModalOpen && !isGeneratingMatchUps) {
+					setIsTeamModalOpen(false);
+					setTeamPickerSearch("");
+				}
 			}
 		};
 		window.addEventListener("keydown", handleKeyDown);
 		return () => window.removeEventListener("keydown", handleKeyDown);
-	}, [pickerWeightClass]);
+	}, [pickerWeightClass, isTeamModalOpen, isGeneratingMatchUps]);
 
 	// --- Access Control (teamManage or myteam only) ---
 	const hasAccess = Boolean(
@@ -76,6 +92,48 @@ const TournamentLineup = () => {
 			return tokenValue === "teamManage" || tokenValue === "myteam";
 		})
 	);
+
+	// --- School Lookup & Grouping (Matches opponentreport.jsx) ---
+	const schoolsById = {};
+	schools.forEach((schoolItem) => {
+		schoolsById[String(schoolItem.id)] = schoolItem;
+	});
+
+	const schoolGroups = [...new Set(schools.map((schoolItem) => `${schoolItem.classification || "N/A"}|${schoolItem.region || "N/A"}`))]
+		.map((schoolGroup) => {
+			const [classification, region] = schoolGroup.split("|");
+			return {
+				name: `${classification} - ${region}`,
+				classification,
+				region,
+				schools: schools
+					.filter((schoolItem) => `${schoolItem.classification || "N/A"}|${schoolItem.region || "N/A"}` === schoolGroup)
+					.sort((schoolA, schoolB) => schoolA.name > schoolB.name ? 1 : -1)
+			};
+		})
+		.sort((groupA, groupB) =>
+			(/\d/.test(groupB.classification?.[0]) - /\d/.test(groupA.classification?.[0])) ||
+			(/\d/.test(groupA.classification?.[0])
+				? groupB.classification[0].localeCompare(groupA.classification[0])
+				: (groupA.classification).localeCompare(groupB.classification)
+			) ||
+			(groupA.region || "").localeCompare(groupB.region || "", undefined, { numeric: true })
+		);
+
+	const normalizedTeamSearch = teamPickerSearch.trim().toLowerCase();
+	const filteredSchoolGroups = schoolGroups
+		.map((groupItem) => {
+			if (!normalizedTeamSearch) return groupItem;
+			const groupMatches = groupItem.name.toLowerCase().includes(normalizedTeamSearch)
+				|| (groupItem.classification || "").toLowerCase().includes(normalizedTeamSearch)
+				|| (groupItem.region || "").toLowerCase().includes(normalizedTeamSearch);
+			if (groupMatches) return groupItem;
+			return {
+				...groupItem,
+				schools: groupItem.schools.filter((schoolItem) => (schoolItem.name || "").toLowerCase().includes(normalizedTeamSearch))
+			};
+		})
+		.filter((groupItem) => groupItem.schools.length > 0);
 
 	// --- Lookup Maps & Summary KPIs ---
 	const wrestlersById = {};
@@ -94,7 +152,7 @@ const TournamentLineup = () => {
 	let filledCount = 0;
 	let stateQualifierSelectedCount = 0;
 	let statePlacerSelectedCount = 0;
-	let totalNotableWinsCount = 0;
+	let totalMatchUpsCount = 0;
 
 	WEIGHT_CLASSES.forEach((weightClass) => {
 		const wrestlerItem = wrestlersById[selectedLineup[weightClass]];
@@ -102,7 +160,7 @@ const TournamentLineup = () => {
 		filledCount += 1;
 		if (wrestlerItem.stateQualifierCount > 0) stateQualifierSelectedCount += 1;
 		if ((wrestlerItem.statePlacements || []).length > 0) statePlacerSelectedCount += 1;
-		totalNotableWinsCount += (wrestlerItem.notableWins || []).length;
+		totalMatchUpsCount += (wrestlerItem.matchUps || []).length;
 	});
 
 	// --- Picker Modal Candidate Grouping & Filtering ---
@@ -164,6 +222,94 @@ const TournamentLineup = () => {
 		setStatusNotice("");
 	};
 
+	// --- Event Team Selection & Match-Up Generation ---
+	const fetchMatchUpsForTeams = (targetTeamIds, closeModal = false) => {
+		const normalizedIds = [...new Set((targetTeamIds || []).map((id) => String(id).trim()).filter(Boolean))];
+		if (normalizedIds.length === 0) {
+			setSelectedTeamIds([]);
+			setWrestlers((prevWrestlers) => prevWrestlers.map((wrestlerItem) => ({
+				...wrestlerItem,
+				matchUps: []
+			})));
+			if (closeModal) {
+				setIsTeamModalOpen(false);
+				setTeamPickerSearch("");
+			}
+			setStatusNotice("Cleared event teams and match-ups.");
+			return;
+		}
+
+		setIsGeneratingMatchUps(true);
+		fetch("/api/tournamentlineupmatchups", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ teamIds: normalizedIds })
+		})
+			.then((apiResponse) => {
+				if (apiResponse.ok) {
+					return apiResponse.json();
+				}
+				throw new Error(apiResponse.statusText || "Failed to generate match-ups");
+			})
+			.then((payload) => {
+				const matchUpsByWrestlerId = payload.matchUpsByWrestlerId || {};
+				setWrestlers((prevWrestlers) => prevWrestlers.map((wrestlerItem) => ({
+					...wrestlerItem,
+					matchUps: matchUpsByWrestlerId[wrestlerItem.id] || []
+				})));
+				setSelectedTeamIds(normalizedIds);
+				if (closeModal) {
+					setIsTeamModalOpen(false);
+					setTeamPickerSearch("");
+				}
+				setStatusNotice(`Generated match-ups for ${normalizedIds.length} participating team${normalizedIds.length === 1 ? "" : "s"}.`);
+			})
+			.catch((fetchError) => {
+				console.warn("Error generating tournament match-ups:", fetchError);
+				setStatusNotice("Failed to generate match-ups. Please try again.");
+			})
+			.finally(() => {
+				setIsGeneratingMatchUps(false);
+			});
+	};
+
+	const handleOpenTeamModal = () => {
+		setDraftTeamIds([...selectedTeamIds]);
+		setTeamPickerSearch("");
+		setIsTeamModalOpen(true);
+	};
+
+	const handleToggleDraftTeam = (schoolId) => {
+		const idString = String(schoolId);
+		setDraftTeamIds((prevDraft) => (
+			prevDraft.includes(idString)
+				? prevDraft.filter((existingId) => existingId !== idString)
+				: [...prevDraft, idString]
+		));
+	};
+
+	const handleToggleDraftGroup = (groupSchools) => {
+		const groupIds = groupSchools.map((schoolItem) => String(schoolItem.id));
+		const draftSet = new Set(draftTeamIds);
+		const allSelected = groupIds.length > 0 && groupIds.every((id) => draftSet.has(id));
+		if (allSelected) {
+			const groupIdSet = new Set(groupIds);
+			setDraftTeamIds((prevDraft) => prevDraft.filter((id) => !groupIdSet.has(id)));
+		} else {
+			setDraftTeamIds((prevDraft) => [...new Set([...prevDraft, ...groupIds])]);
+		}
+	};
+
+	const handleRemoveSelectedTeam = (schoolId) => {
+		const idString = String(schoolId);
+		const nextTeamIds = selectedTeamIds.filter((existingId) => existingId !== idString);
+		fetchMatchUpsForTeams(nextTeamIds, false);
+	};
+
+	const handleClearSelectedTeams = () => {
+		fetchMatchUpsForTeams([], false);
+	};
+
 	// --- CSV Export (Zero-Library Excel-Compatible Download) ---
 	const handleExportCsv = () => {
 		const escapeCsvCell = (rawValue) => {
@@ -183,7 +329,7 @@ const TournamentLineup = () => {
 			"State Placements",
 			"State Qualifier",
 			"Tournament Placements",
-			"Notable Wins"
+			"Match-Ups"
 		];
 
 		const dataRows = WEIGHT_CLASSES.map((weightClass) => {
@@ -204,12 +350,8 @@ const TournamentLineup = () => {
 			const tournamentPlacementsText = (wrestlerItem.tournamentPlacements || [])
 				.map((placementItem) => `${placementItem.placeLabel} - ${placementItem.eventName}${placementItem.weightClass ? ` (${placementItem.weightClass})` : ""}`)
 				.join("; ");
-			const notableWinsText = (wrestlerItem.notableWins || [])
-				.map((winItem) => {
-					const winYear = winItem.date ? new Date(winItem.date).getFullYear() : "";
-					const details = [winItem.winType, winItem.eventName, winYear].filter(Boolean).join(" - ");
-					return `${winItem.opponentName}${winItem.opponentTeam ? ` (${winItem.opponentTeam})` : ""} [${winItem.rating}]${details ? ` - ${details}` : ""}`;
-				})
+			const matchUpsText = (wrestlerItem.matchUps || [])
+				.map((matchUpItem) => `Beat ${matchUpItem.opponentName}${matchUpItem.opponentTeam ? ` (${matchUpItem.opponentTeam})` : ""}${matchUpItem.winCount > 1 ? ` (${matchUpItem.winCount}x)` : ""}`)
 				.join("; ");
 
 			return [
@@ -221,7 +363,7 @@ const TournamentLineup = () => {
 				statePlacementsText,
 				stateQualifierText,
 				tournamentPlacementsText,
-				notableWinsText
+				matchUpsText
 			];
 		});
 
@@ -268,6 +410,13 @@ const TournamentLineup = () => {
 							<button
 								type="button"
 								className="lineup-btn lineup-btn-primary"
+								onClick={handleOpenTeamModal}
+							>
+								{selectedTeamIds.length > 0 ? `Event Teams (${selectedTeamIds.length})` : "Select Event Teams"}
+							</button>
+							<button
+								type="button"
+								className="lineup-btn lineup-btn-secondary"
 								onClick={handleResetAutoFill}
 							>
 								Reset to Auto-Fill
@@ -287,6 +436,42 @@ const TournamentLineup = () => {
 								Clear Lineup
 							</button>
 						</div>
+
+						{selectedTeamIds.length > 0 ? (
+							<div className="selected-teams-bar">
+								<span className="selected-teams-label">
+									Event Teams ({selectedTeamIds.length}):
+								</span>
+								<div className="selected-teams-chips">
+									{selectedTeamIds.map((teamId) => {
+										const schoolObj = schoolsById[String(teamId)];
+										const teamName = schoolObj ? schoolObj.name : teamId;
+										return (
+											<span key={teamId} className="selected-team-chip">
+												<span>{teamName}</span>
+												<button
+													type="button"
+													className="selected-team-chip-remove"
+													aria-label={`Remove ${teamName}`}
+													disabled={isGeneratingMatchUps}
+													onClick={() => handleRemoveSelectedTeam(teamId)}
+												>
+													×
+												</button>
+											</span>
+										);
+									})}
+								</div>
+								<button
+									type="button"
+									className="lineup-btn lineup-btn-ghost selected-teams-clear"
+									disabled={isGeneratingMatchUps}
+									onClick={handleClearSelectedTeams}
+								>
+									Clear Teams
+								</button>
+							</div>
+						) : null}
 
 						{statusNotice ? (
 							<div className="lineup-status-banner" role="status">
@@ -317,8 +502,8 @@ const TournamentLineup = () => {
 								<span className="lineup-kpi-value">{statePlacerSelectedCount}</span>
 							</div>
 							<div className="lineup-kpi-card">
-								<span className="lineup-kpi-label">Notable Wins (&gt;1900)</span>
-								<span className="lineup-kpi-value">{totalNotableWinsCount}</span>
+								<span className="lineup-kpi-label">Match-Ups</span>
+								<span className="lineup-kpi-value">{totalMatchUpsCount}</span>
 							</div>
 						</div>
 
@@ -459,25 +644,28 @@ const TournamentLineup = () => {
 													)}
 												</div>
 
-												{/* 4. Notable Wins (> 1900 Glicko) */}
+												{/* 4. Match-Ups vs Selected Event Teams */}
 												<div className="seeding-section">
-													<span className="seeding-section-label">Notable Wins (&gt;1900 Glicko)</span>
-													{selectedWrestler.notableWins && selectedWrestler.notableWins.length > 0 ? (
+													<span className="seeding-section-label">Match-Ups</span>
+													{isGeneratingMatchUps ? (
+														<span className="seeding-empty">Updating match-ups...</span>
+													) : selectedTeamIds.length === 0 ? (
+														<span className="seeding-empty">Select event teams to view</span>
+													) : selectedWrestler.matchUps && selectedWrestler.matchUps.length > 0 ? (
 														<div className="seeding-chip-list">
-															{selectedWrestler.notableWins.map((winItem, winIdx) => {
-																const winYear = winItem.date ? new Date(winItem.date).getFullYear() : "";
-																return (
-																	<div key={`${winItem.opponentName}-${winIdx}`} className="notable-win-item">
-																		<div className="notable-win-top">
-																			<span>{winItem.opponentName}{winItem.opponentTeam ? ` (${winItem.opponentTeam})` : ""}</span>
-																			<span className="notable-win-rating">{winItem.rating}</span>
-																		</div>
-																		<div className="notable-win-sub">
-																			{[winItem.winType, winItem.eventName, winYear].filter(Boolean).join(" • ")}
-																		</div>
-																	</div>
-																);
-															})}
+															{selectedWrestler.matchUps.map((matchUpItem, matchUpIdx) => (
+																<div
+																	key={`${matchUpItem.opponentSqlId || matchUpItem.opponentName}-${matchUpItem.schoolId || matchUpIdx}`}
+																	className="matchup-item"
+																>
+																	<span className="matchup-opponent">
+																		Beat {matchUpItem.opponentName}{matchUpItem.opponentTeam ? ` (${matchUpItem.opponentTeam})` : ""}
+																	</span>
+																	{matchUpItem.winCount > 1 ? (
+																		<span className="matchup-count-badge">{matchUpItem.winCount}x</span>
+																	) : null}
+																</div>
+															))}
 														</div>
 													) : (
 														<span className="seeding-empty">None</span>
@@ -617,6 +805,130 @@ const TournamentLineup = () => {
 										})}
 									</div>
 								)}
+							</div>
+						</div>
+					</div>
+				</div>
+			) : null}
+
+			{/* --- Searchable Event Team Picker Modal --- */}
+			{isTeamModalOpen ? (
+				<div
+					className="lineup-modal-backdrop"
+					onClick={() => {
+						if (!isGeneratingMatchUps) {
+							setIsTeamModalOpen(false);
+							setTeamPickerSearch("");
+						}
+					}}
+				>
+					<div className="lineup-modal team-picker-modal" onClick={(clickEvent) => clickEvent.stopPropagation()}>
+						<div className="lineup-modal-header">
+							<h2 className="lineup-modal-title">Select Event Teams</h2>
+							<button
+								type="button"
+								className="lineup-modal-close"
+								aria-label="Close modal"
+								disabled={isGeneratingMatchUps}
+								onClick={() => {
+									setIsTeamModalOpen(false);
+									setTeamPickerSearch("");
+								}}
+							>
+								×
+							</button>
+						</div>
+
+						<div className="lineup-modal-search-bar">
+							<input
+								type="text"
+								className="lineup-modal-search-input"
+								placeholder="Search schools by name, classification, or region..."
+								value={teamPickerSearch}
+								onChange={(changeEvent) => setTeamPickerSearch(changeEvent.target.value)}
+								autoFocus
+							/>
+							{draftTeamIds.length > 0 ? (
+								<button
+									type="button"
+									className="lineup-btn lineup-btn-ghost"
+									onClick={() => setDraftTeamIds([])}
+								>
+									Clear Selection
+								</button>
+							) : null}
+						</div>
+
+						<div className="lineup-modal-body">
+							{filteredSchoolGroups.length === 0 ? (
+								<span className="seeding-empty">No matching schools found.</span>
+							) : (
+								filteredSchoolGroups.map((groupItem) => {
+									const draftSet = new Set(draftTeamIds);
+									const allGroupSelected = groupItem.schools.length > 0
+										&& groupItem.schools.every((schoolItem) => draftSet.has(String(schoolItem.id)));
+
+									return (
+										<div key={groupItem.name} className="team-picker-group">
+											<div className="team-picker-group-header">
+												<h3 className="lineup-modal-group-title">{groupItem.name}</h3>
+												<button
+													type="button"
+													className="team-picker-group-toggle"
+													onClick={() => handleToggleDraftGroup(groupItem.schools)}
+												>
+													{allGroupSelected ? "Deselect All" : "Select All"}
+												</button>
+											</div>
+											<div className="team-picker-options-grid">
+												{groupItem.schools.map((schoolItem) => {
+													const schoolIdStr = String(schoolItem.id);
+													const isChecked = draftSet.has(schoolIdStr);
+													return (
+														<label
+															key={schoolIdStr}
+															className={`team-picker-option ${isChecked ? "is-checked" : ""}`}
+														>
+															<input
+																type="checkbox"
+																checked={isChecked}
+																onChange={() => handleToggleDraftTeam(schoolIdStr)}
+															/>
+															<span className="team-picker-option-name">{schoolItem.name}</span>
+														</label>
+													);
+												})}
+											</div>
+										</div>
+									);
+								})
+							)}
+						</div>
+
+						<div className="lineup-modal-footer">
+							<span className="team-picker-count">
+								{draftTeamIds.length} team{draftTeamIds.length === 1 ? "" : "s"} selected
+							</span>
+							<div className="lineup-modal-footer-actions">
+								<button
+									type="button"
+									className="lineup-btn lineup-btn-ghost"
+									disabled={isGeneratingMatchUps}
+									onClick={() => {
+										setIsTeamModalOpen(false);
+										setTeamPickerSearch("");
+									}}
+								>
+									Cancel
+								</button>
+								<button
+									type="button"
+									className="lineup-btn lineup-btn-primary"
+									disabled={isGeneratingMatchUps}
+									onClick={() => fetchMatchUpsForTeams(draftTeamIds, true)}
+								>
+									{isGeneratingMatchUps ? "Generating..." : "Generate Match-Ups"}
+								</button>
 							</div>
 						</div>
 					</div>
