@@ -122,14 +122,6 @@ const TeamSchedule = () => {
 				}
 			})
 			.then(responseData => {
-				const loadedTeamEvents = [
-					...(responseData.teamEvents || [])
-				].map(teamEventItem => ({
-					...teamEventItem,
-					date: parseEventDate(teamEventItem.date),
-					endDate: teamEventItem.endDate ? parseEventDate(teamEventItem.endDate) : null
-				}));
-
 				const loadedEvents = [
 					...(responseData.events || [])
 				].map(eventItem => ({
@@ -137,6 +129,33 @@ const TeamSchedule = () => {
 					date: parseEventDate(eventItem.date),
 					endDate: eventItem.endDate ? parseEventDate(eventItem.endDate) : null
 				}));
+
+				const eventById = new Map();
+				loadedEvents.forEach(eventItem => {
+					const eventIdStr = String(eventItem.id || eventItem._id || "");
+					if (eventIdStr) {
+						eventById.set(eventIdStr, eventItem);
+					}
+				});
+
+				const loadedTeamEvents = [
+					...(responseData.teamEvents || [])
+				].map(teamEventItem => {
+					let resolvedDivision = teamEventItem.division;
+					if (String(teamEventItem.eventType || "").toLowerCase() === "dual" && teamEventItem.eventId) {
+						const linkedEvent = eventById.get(String(teamEventItem.eventId));
+						const firstMatchDivision = (linkedEvent && linkedEvent.matches && linkedEvent.matches[0] && (linkedEvent.matches[0].division || linkedEvent.matches[0].divisionConvert)) || null;
+						if (firstMatchDivision) {
+							resolvedDivision = firstMatchDivision;
+						}
+					}
+					return {
+						...teamEventItem,
+						division: resolvedDivision,
+						date: parseEventDate(teamEventItem.date),
+						endDate: teamEventItem.endDate ? parseEventDate(teamEventItem.endDate) : null
+					};
+				});
 
 				setLoggedInUser(responseData.loggedInUser);
 				setTeamEvents(loadedTeamEvents);

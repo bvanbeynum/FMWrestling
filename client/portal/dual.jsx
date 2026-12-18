@@ -196,7 +196,7 @@ const Dual = () => {
 			...matchItem,
 			weightClass: normalizeWeightClass(matchItem.weightClass)
 		})));
-		const firstMatchDivision = (eventRecord.matches && eventRecord.matches[0] && eventRecord.matches[0].division) ? eventRecord.matches[0].division : (eventRecord.division || "Varsity");
+		const firstMatchDivision = (eventRecord.matches && eventRecord.matches[0] && (eventRecord.matches[0].division || eventRecord.matches[0].divisionConvert)) || eventRecord.division || "Varsity";
 		setDivision(firstMatchDivision);
 		setImagePath(eventRecord.imagePath ? `/media/temp/${eventRecord.imagePath}` : null);
 		setIsStarted(true);

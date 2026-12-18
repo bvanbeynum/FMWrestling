@@ -403,6 +403,25 @@ const api = {
 				console.error("Error loading general events in teamscheduleLoad:", eventError.message);
 				output.data.events = [];
 			}
+
+			const eventById = new Map();
+			for (const eventRecord of output.data.events) {
+				const eventIdStr = String(eventRecord.id || eventRecord._id || "");
+				if (eventIdStr) {
+					eventById.set(eventIdStr, eventRecord);
+				}
+			}
+
+			output.data.teamEvents = output.data.teamEvents.map(teamEvent => {
+				if (String(teamEvent.eventType || "").toLowerCase() === "dual" && teamEvent.eventId) {
+					const linkedEvent = eventById.get(String(teamEvent.eventId));
+					const firstMatchDivision = (linkedEvent && linkedEvent.matches && linkedEvent.matches[0] && (linkedEvent.matches[0].division || linkedEvent.matches[0].divisionConvert)) || null;
+					if (firstMatchDivision) {
+						return { ...teamEvent, division: firstMatchDivision };
+					}
+				}
+				return teamEvent;
+			});
 		} catch (error) {
 			output.status = 562;
 			output.error = error.message;
@@ -2402,15 +2421,21 @@ ${ JSON.stringify({ mode: mode || "ai", weightClasses: weightClasses }) }
 				return output;
 			}
 
-			try {
-				const teamEventResponse = await client.get(`${ serverPath }/data/teamevent?eventid=${ eventRecord.id || eventRecord._id || targetId }`);
-				const linkedTeamEvent = (teamEventResponse && teamEventResponse.body && teamEventResponse.body.teamEvents && teamEventResponse.body.teamEvents[0]) || null;
-				if (linkedTeamEvent && linkedTeamEvent.division) {
-					eventRecord.division = linkedTeamEvent.division;
-				}
+			const firstMatchDivision = (eventRecord.matches && eventRecord.matches[0] && (eventRecord.matches[0].division || eventRecord.matches[0].divisionConvert)) || null;
+			if (firstMatchDivision) {
+				eventRecord.division = firstMatchDivision;
 			}
-			catch (teamEventError) {
-				console.warn("Error loading linked teamevent division in dualLoad:", teamEventError.message);
+			else {
+				try {
+					const teamEventResponse = await client.get(`${ serverPath }/data/teamevent?eventid=${ eventRecord.id || eventRecord._id || targetId }`);
+					const linkedTeamEvent = (teamEventResponse && teamEventResponse.body && teamEventResponse.body.teamEvents && teamEventResponse.body.teamEvents[0]) || null;
+					if (linkedTeamEvent && linkedTeamEvent.division) {
+						eventRecord.division = linkedTeamEvent.division;
+					}
+				}
+				catch (teamEventError) {
+					console.warn("Error loading linked teamevent division in dualLoad:", teamEventError.message);
+				}
 			}
 
 			output.data.dual = eventRecord;
@@ -3345,10 +3370,10 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 				.filter(event => new Date(event.date) >= new Date(startDate) && event.date <= endDate)
 				.map(event => {
 					const eventIdStr = String(event.id || event._id || "");
-					const firstMatchDivision = (event.matches && event.matches[0] && (event.matches[0].divisionConvert || event.matches[0].division)) || null;
+					const firstMatchDivision = (event.matches && event.matches[0] && (event.matches[0].division || event.matches[0].divisionConvert)) || null;
 					return {
 						...event,
-						division: divisionByEventId.get(eventIdStr) || event.division || firstMatchDivision || "Varsity"
+						division: firstMatchDivision || divisionByEventId.get(eventIdStr) || event.division || "Varsity"
 					};
 				});
 			output.data.hasPreviousSeasonData = allSeasonEvents.filter(event => new Date(event.date) <= new Date(prevSeasonEnd)).length > 0;

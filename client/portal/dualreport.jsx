@@ -114,8 +114,8 @@ const extractOpponentName = (dualItem) => {
 const resolveDualDivision = (dualItem) => {
 	if (!dualItem) return "Varsity";
 	const rawDivision = String(
-		dualItem.division
-		|| (dualItem.matches && dualItem.matches[0] && (dualItem.matches[0].divisionConvert || dualItem.matches[0].division))
+		(dualItem.matches && dualItem.matches[0] && (dualItem.matches[0].division || dualItem.matches[0].divisionConvert))
+		|| dualItem.division
 		|| "Varsity"
 	).trim();
 	if (/^jv/i.test(rawDivision)) return "JV";
