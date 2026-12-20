@@ -302,6 +302,7 @@ const NewWrestlerManagement = () => {
 									const minDeviation = numericDeviations.length > 0 ? Math.min(...numericDeviations) : null;
 
 									const latestEventName = groupItem.lastEvent?.name || "";
+									const latestEventState = String(groupItem.lastEvent?.state || "").trim().toUpperCase();
 									const latestEventDate = groupItem.lastEvent?.date ? formatShortDate(groupItem.lastEvent.date) : "";
 									const submitDisabled = isGroupSubmitted || isSubmittingCurrentGroup || !selectedPrimary || selectedDuplicates.length === 0;
 									const submitLabel = isGroupSubmitted
@@ -320,6 +321,9 @@ const NewWrestlerManagement = () => {
 											{/* Single-line Card Header */}
 											<div className="group-card-header">
 												<div className="group-header-meta">
+													{ latestEventState && (
+														<span className="group-header-state">{ latestEventState }</span>
+													)}
 													<span className="group-header-team">{ groupItem.lastTeam || "No Team" }</span>
 													{ latestEventName && (
 														<>

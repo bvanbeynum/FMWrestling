@@ -5080,6 +5080,16 @@ Instructions for response:
 				return normalizedA.localeCompare(normalizedB);
 			};
 
+			const statePriorityOrder = { SC: 0, NC: 1, GA: 2, TN: 3 };
+			const getStateSortKey = (stateInput) => {
+				const normalizedState = String(stateInput || "").trim().toUpperCase();
+				if (!normalizedState) return { rank: 5, code: "" };
+				if (Object.prototype.hasOwnProperty.call(statePriorityOrder, normalizedState)) {
+					return { rank: statePriorityOrder[normalizedState], code: normalizedState };
+				}
+				return { rank: 4, code: normalizedState };
+			};
+
 			const processedNewWrestlers = [];
 			for (const groupCandidates of groupMembersMap.values()) {
 				const sortedCandidates = [ ...groupCandidates ].sort(comparePrimaryCandidate);
@@ -5100,6 +5110,14 @@ Instructions for response:
 					return (candidateB.sqlId || 0) - (candidateA.sqlId || 0);
 				})[0];
 
+				const rawGroupLastEvent = newestNewRecord.lastEvent || earliestNewRecord.lastEvent || null;
+				const groupLastEvent = rawGroupLastEvent
+					? {
+						...rawGroupLastEvent,
+						state: rawGroupLastEvent.state || earliestNewRecord.lastEvent?.state || ""
+					}
+					: null;
+
 				processedNewWrestlers.push({
 					groupId: String(earliestNewRecord.sqlId),
 					sqlId: earliestNewRecord.sqlId,
@@ -5107,7 +5125,7 @@ Instructions for response:
 					lastTeam: newestNewRecord.lastTeam || earliestNewRecord.lastTeam || "",
 					created: earliestNewRecord.created,
 					newestCreated: newestNewRecord.created,
-					lastEvent: newestNewRecord.lastEvent || earliestNewRecord.lastEvent || null,
+					lastEvent: groupLastEvent,
 					newWrestlerCount: newCandidates.length,
 					recommendedPrimarySqlId: sortedCandidates[0].sqlId,
 					candidates: sortedCandidates,
@@ -5118,6 +5136,12 @@ Instructions for response:
 			}
 
 			processedNewWrestlers.sort((groupA, groupB) => {
+				const stateKeyA = getStateSortKey(groupA.lastEvent?.state);
+				const stateKeyB = getStateSortKey(groupB.lastEvent?.state);
+				if (stateKeyA.rank !== stateKeyB.rank) return stateKeyA.rank - stateKeyB.rank;
+				const stateCodeComparison = stateKeyA.code.localeCompare(stateKeyB.code);
+				if (stateCodeComparison !== 0) return stateCodeComparison;
+
 				const dayComparison = getLocalDayKey(groupA.created).localeCompare(getLocalDayKey(groupB.created));
 				if (dayComparison !== 0) return dayComparison;
 
