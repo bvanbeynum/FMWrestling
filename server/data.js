@@ -621,7 +621,21 @@ const dataFunctionsObject = {
 			// Fetch all candidate duplicate records sharing any search team in 1 bulk query
 			const candidatePoolRecords = await data.wrestler
 					.find(query)
-					.select({ _id: 1, sqlId: 1, name: 1, firstName: 1, firstInitial: 1, lastName: 1, lastInitial: 1, lastTeam: 1, created: 1, searchTeams: 1 })
+					.select({
+						_id: 1,
+						sqlId: 1,
+						name: 1,
+						firstName: 1,
+						firstInitial: 1,
+						lastName: 1,
+						lastInitial: 1,
+						lastTeam: 1,
+						created: 1,
+						searchTeams: 1,
+						rating: 1,
+						deviation: 1,
+						lastEvent: 1
+					})
 					.lean()
 					.exec();
 
@@ -636,7 +650,10 @@ const dataFunctionsObject = {
 						name: candidateRecord.name,
 						lastTeam: candidateRecord.lastTeam,
 						created: candidateRecord.created,
-						searchTeams: candidateRecord.searchTeams
+						searchTeams: candidateRecord.searchTeams,
+						rating: candidateRecord.rating ?? null,
+						deviation: candidateRecord.deviation ?? null,
+						lastEvent: candidateRecord.lastEvent || null
 					}))
 				});
 			}
@@ -691,7 +708,10 @@ const dataFunctionsObject = {
 								name: candidateRecord.name,
 								lastTeam: candidateRecord.lastTeam,
 								created: candidateRecord.created,
-								searchTeams: candidateRecord.searchTeams
+								searchTeams: candidateRecord.searchTeams,
+								rating: candidateRecord.rating ?? null,
+								deviation: candidateRecord.deviation ?? null,
+								lastEvent: candidateRecord.lastEvent || null
 							});
 						}
 					}
@@ -703,9 +723,47 @@ const dataFunctionsObject = {
 				}
 			}
 
+			// Collect unique sqlIds for wrestlers with matches (plus single-wrestler lookup target) and their candidates
+			const relevantSqlIdSet = new Set();
+			for (const wrestler of processedWrestlers) {
+				const potentialDuplicates = wrestler.potentialDuplicates || [];
+				if (potentialDuplicates.length > 0 || processedWrestlers.length === 1) {
+					if (wrestler.sqlId !== undefined && wrestler.sqlId !== null) {
+						relevantSqlIdSet.add(wrestler.sqlId);
+					}
+					for (const candidate of potentialDuplicates) {
+						if (candidate.sqlId !== undefined && candidate.sqlId !== null) {
+							relevantSqlIdSet.add(candidate.sqlId);
+						}
+					}
+				}
+			}
+
+			const relevantSqlIds = Array.from(relevantSqlIdSet);
+			const eventCountsBySqlId = new Map();
+			if (relevantSqlIds.length > 0) {
+				const eventCountRows = await data.wrestlerEvent.aggregate([
+					{ $match: { wrestlerSqlId: { $in: relevantSqlIds } } },
+					{ $group: { _id: "$wrestlerSqlId", eventCount: { $sum: 1 } } }
+				]).exec();
+
+				for (const row of eventCountRows) {
+					eventCountsBySqlId.set(row._id, row.eventCount);
+				}
+			}
+
+			const enrichedWrestlers = processedWrestlers.map(wrestler => ({
+				...wrestler,
+				eventCount: eventCountsBySqlId.get(wrestler.sqlId) || 0,
+				potentialDuplicates: (wrestler.potentialDuplicates || []).map(candidate => ({
+					...candidate,
+					eventCount: eventCountsBySqlId.get(candidate.sqlId) || 0
+				}))
+			}));
+
 			outputResults.status = 200;
 			outputResults.data = {
-				wrestlers: processedWrestlers
+				wrestlers: enrichedWrestlers
 			};
 		}
 		catch (error) {

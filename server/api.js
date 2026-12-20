@@ -4937,13 +4937,201 @@ Instructions for response:
 				}
 			}
 
-			let totalPotentialDuplicatesCount = 0;
-			const processedNewWrestlers = wrestlersWithDuplicatesList
-				.filter(wrestlerItem => (wrestlerItem.potentialDuplicates || []).length > 0)
-				.map(wrestlerItem => ({
-						...wrestlerItem,
-						isSubmitted: savedWrestlerSqlIds.has(wrestlerItem.sqlId)
-				}));
+			const newWrestlerSqlIds = new Set(
+				wrestlers
+					.map(wrestlerRecord => wrestlerRecord.sqlId)
+					.filter(sqlIdValue => sqlIdValue !== undefined && sqlIdValue !== null)
+			);
+
+			const wrestlersWithMatches = wrestlersWithDuplicatesList
+				.filter(wrestlerItem => (wrestlerItem.potentialDuplicates || []).length > 0);
+
+			// Normalize candidate records and merge overlapping groups via Union-Find
+			const wrestlerBySqlId = new Map();
+			const parentMap = new Map();
+
+			const ensureNode = (sqlIdValue) => {
+				if (!parentMap.has(sqlIdValue)) {
+					parentMap.set(sqlIdValue, sqlIdValue);
+				}
+			};
+
+			const findRoot = (sqlIdValue) => {
+				ensureNode(sqlIdValue);
+				let root = sqlIdValue;
+				while (parentMap.get(root) !== root) {
+					root = parentMap.get(root);
+				}
+				let current = sqlIdValue;
+				while (parentMap.get(current) !== root) {
+					const next = parentMap.get(current);
+					parentMap.set(current, root);
+					current = next;
+				}
+				return root;
+			};
+
+			const unionSqlIds = (firstSqlId, secondSqlId) => {
+				if (firstSqlId === undefined || firstSqlId === null || secondSqlId === undefined || secondSqlId === null) {
+					return;
+				}
+				const rootA = findRoot(firstSqlId);
+				const rootB = findRoot(secondSqlId);
+				if (rootA !== rootB) {
+					parentMap.set(rootB, rootA);
+				}
+			};
+
+			const isFiniteNumber = (value) => typeof value === "number" && Number.isFinite(value);
+
+			const upsertCandidate = (rawRecord) => {
+				if (!rawRecord || rawRecord.sqlId === undefined || rawRecord.sqlId === null) {
+					return;
+				}
+				const sqlIdValue = rawRecord.sqlId;
+				const existing = wrestlerBySqlId.get(sqlIdValue);
+				const normalizedId = rawRecord.id !== undefined && rawRecord.id !== null ? String(rawRecord.id) : null;
+
+				if (!existing) {
+					wrestlerBySqlId.set(sqlIdValue, {
+						id: normalizedId,
+						sqlId: sqlIdValue,
+						name: rawRecord.name || "",
+						lastTeam: rawRecord.lastTeam || "",
+						created: rawRecord.created || null,
+						rating: isFiniteNumber(rawRecord.rating) ? rawRecord.rating : null,
+						deviation: isFiniteNumber(rawRecord.deviation) ? rawRecord.deviation : null,
+						lastEvent: rawRecord.lastEvent || null,
+						eventCount: isFiniteNumber(rawRecord.eventCount) ? rawRecord.eventCount : 0,
+						isNew: newWrestlerSqlIds.has(sqlIdValue),
+						isAlreadySaved: savedWrestlerSqlIds.has(sqlIdValue)
+					});
+				}
+				else {
+					if (!existing.id && normalizedId) existing.id = normalizedId;
+					if (!existing.name && rawRecord.name) existing.name = rawRecord.name;
+					if (!existing.lastTeam && rawRecord.lastTeam) existing.lastTeam = rawRecord.lastTeam;
+					if (!existing.created && rawRecord.created) existing.created = rawRecord.created;
+					if (existing.rating === null && isFiniteNumber(rawRecord.rating)) existing.rating = rawRecord.rating;
+					if (existing.deviation === null && isFiniteNumber(rawRecord.deviation)) existing.deviation = rawRecord.deviation;
+					if (!existing.lastEvent && rawRecord.lastEvent) existing.lastEvent = rawRecord.lastEvent;
+					if (isFiniteNumber(rawRecord.eventCount) && rawRecord.eventCount > existing.eventCount) {
+						existing.eventCount = rawRecord.eventCount;
+					}
+				}
+				ensureNode(sqlIdValue);
+			};
+
+			for (const wrestlerItem of wrestlersWithMatches) {
+				upsertCandidate(wrestlerItem);
+				for (const candidateRecord of wrestlerItem.potentialDuplicates || []) {
+					upsertCandidate(candidateRecord);
+					unionSqlIds(wrestlerItem.sqlId, candidateRecord.sqlId);
+				}
+			}
+
+			// Bucket normalized candidates by connected-component root
+			const groupMembersMap = new Map();
+			for (const [ sqlIdValue, candidateRecord ] of wrestlerBySqlId.entries()) {
+				const rootSqlId = findRoot(sqlIdValue);
+				if (!groupMembersMap.has(rootSqlId)) {
+					groupMembersMap.set(rootSqlId, []);
+				}
+				groupMembersMap.get(rootSqlId).push(candidateRecord);
+			}
+
+			const getValidTimestamp = (dateInput, fallbackValue) => {
+				if (!dateInput) return fallbackValue;
+				const parsedTime = new Date(dateInput).getTime();
+				return Number.isNaN(parsedTime) ? fallbackValue : parsedTime;
+			};
+
+			const comparePrimaryCandidate = (candidateA, candidateB) => {
+				const eventDiff = (candidateB.eventCount || 0) - (candidateA.eventCount || 0);
+				if (eventDiff !== 0) return eventDiff;
+
+				const deviationA = isFiniteNumber(candidateA.deviation) ? candidateA.deviation : Number.POSITIVE_INFINITY;
+				const deviationB = isFiniteNumber(candidateB.deviation) ? candidateB.deviation : Number.POSITIVE_INFINITY;
+				if (deviationA !== deviationB) return deviationA - deviationB;
+
+				const createdA = getValidTimestamp(candidateA.created, Number.POSITIVE_INFINITY);
+				const createdB = getValidTimestamp(candidateB.created, Number.POSITIVE_INFINITY);
+				if (createdA !== createdB) return createdA - createdB;
+
+				return (candidateA.sqlId || 0) - (candidateB.sqlId || 0);
+			};
+
+			const getLocalDayKey = (dateInput) => {
+				if (!dateInput) return "9999-99-99";
+				const dateObject = new Date(dateInput);
+				if (Number.isNaN(dateObject.getTime())) return "9999-99-99";
+				const year = dateObject.getFullYear();
+				const month = String(dateObject.getMonth() + 1).padStart(2, "0");
+				const day = String(dateObject.getDate()).padStart(2, "0");
+				return `${ year }-${ month }-${ day }`;
+			};
+
+			const compareTextNonEmptyFirst = (textA, textB) => {
+				const normalizedA = String(textA || "").trim().toLowerCase();
+				const normalizedB = String(textB || "").trim().toLowerCase();
+				if (!normalizedA && !normalizedB) return 0;
+				if (!normalizedA) return 1;
+				if (!normalizedB) return -1;
+				return normalizedA.localeCompare(normalizedB);
+			};
+
+			const processedNewWrestlers = [];
+			for (const groupCandidates of groupMembersMap.values()) {
+				const sortedCandidates = [ ...groupCandidates ].sort(comparePrimaryCandidate);
+				const newCandidates = sortedCandidates.filter(candidate => candidate.isNew);
+				const referenceCandidates = newCandidates.length > 0 ? newCandidates : sortedCandidates;
+
+				const earliestNewRecord = [ ...referenceCandidates ].sort((candidateA, candidateB) => {
+					const createdA = getValidTimestamp(candidateA.created, Number.POSITIVE_INFINITY);
+					const createdB = getValidTimestamp(candidateB.created, Number.POSITIVE_INFINITY);
+					if (createdA !== createdB) return createdA - createdB;
+					return (candidateA.sqlId || 0) - (candidateB.sqlId || 0);
+				})[0];
+
+				const newestNewRecord = [ ...referenceCandidates ].sort((candidateA, candidateB) => {
+					const createdA = getValidTimestamp(candidateA.created, Number.NEGATIVE_INFINITY);
+					const createdB = getValidTimestamp(candidateB.created, Number.NEGATIVE_INFINITY);
+					if (createdA !== createdB) return createdB - createdA;
+					return (candidateB.sqlId || 0) - (candidateA.sqlId || 0);
+				})[0];
+
+				processedNewWrestlers.push({
+					groupId: String(earliestNewRecord.sqlId),
+					sqlId: earliestNewRecord.sqlId,
+					name: newestNewRecord.name,
+					lastTeam: newestNewRecord.lastTeam || earliestNewRecord.lastTeam || "",
+					created: earliestNewRecord.created,
+					newestCreated: newestNewRecord.created,
+					lastEvent: newestNewRecord.lastEvent || earliestNewRecord.lastEvent || null,
+					newWrestlerCount: newCandidates.length,
+					recommendedPrimarySqlId: sortedCandidates[0].sqlId,
+					candidates: sortedCandidates,
+					isSubmitted: newCandidates.length > 0
+						? newCandidates.every(candidate => savedWrestlerSqlIds.has(candidate.sqlId))
+						: referenceCandidates.every(candidate => savedWrestlerSqlIds.has(candidate.sqlId))
+				});
+			}
+
+			processedNewWrestlers.sort((groupA, groupB) => {
+				const dayComparison = getLocalDayKey(groupA.created).localeCompare(getLocalDayKey(groupB.created));
+				if (dayComparison !== 0) return dayComparison;
+
+				const eventComparison = compareTextNonEmptyFirst(groupA.lastEvent?.name, groupB.lastEvent?.name);
+				if (eventComparison !== 0) return eventComparison;
+
+				const teamComparison = compareTextNonEmptyFirst(groupA.lastTeam, groupB.lastTeam);
+				if (teamComparison !== 0) return teamComparison;
+
+				const nameComparison = compareTextNonEmptyFirst(groupA.name, groupB.name);
+				if (nameComparison !== 0) return nameComparison;
+
+				return (groupA.sqlId || 0) - (groupB.sqlId || 0);
+			});
 
 			const newestWrestlerAddedDate = wrestlers.length > 0 ? wrestlers[0].created : null;
 

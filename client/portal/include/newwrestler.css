@@ -33,6 +33,44 @@
 	box-sizing: border-box;
 }
 
+.newwrestler-container.compact-review {
+	padding: 12px 16px 60px 16px;
+}
+
+.review-page-header {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 10px;
+	border-bottom: 1.5px solid var(--outline);
+	padding-bottom: 8px;
+	margin-bottom: 10px;
+}
+
+.review-header-title-group {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+
+header.review-page-header h1.page-title {
+	flex: 0 0 auto;
+	margin-top: 0;
+	font-size: 20px;
+	text-align: left;
+}
+
+.review-progress-summary {
+	font-family: var(--font-body);
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--on-surface-variant);
+	white-space: nowrap;
+}
+
 .page-header {
 	display: flex;
 	flex-direction: row;
@@ -253,15 +291,15 @@
 .new-wrestlers-list {
 	display: flex;
 	flex-direction: column;
-	gap: 24px;
+	gap: 8px;
 }
 
 .wrestler-duplicate-group-card {
 	background: var(--surface);
-	border: 1.5px solid var(--outline);
+	border: 1px solid var(--outline);
 	border-radius: var(--rounded-md);
-	padding: 20px;
-	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
+	padding: 8px 10px;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
 	transition: opacity 0.2s ease, border-color 0.2s ease;
 }
 
@@ -274,74 +312,190 @@
 .group-card-header {
 	display: flex;
 	justify-content: space-between;
-	align-items: flex-start;
-	border-bottom: 1.5px solid var(--outline);
-	padding-bottom: 12px;
-	margin-bottom: 16px;
+	align-items: center;
+	gap: 8px;
+	border-bottom: 1px solid var(--outline);
+	padding-bottom: 5px;
+	margin-bottom: 4px;
 }
 
-.wrestler-title-info {
+.group-header-meta {
 	display: flex;
-	flex-direction: column;
-	gap: 4px;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px 6px;
+	font-family: var(--font-body);
+	font-size: 12px;
+	line-height: 1.3;
+	color: var(--on-surface-variant);
+	min-width: 0;
 }
 
-.wrestler-main-name {
-	font-family: var(--font-headers);
-	font-size: 20px;
+.group-header-team {
+	font-weight: 700;
 	color: var(--on-surface);
 }
 
-.wrestler-sub-team {
-	font-family: var(--font-body);
-	font-size: 14px;
-	color: var(--on-surface-variant);
+.group-header-event {
 	font-weight: 500;
+	color: var(--on-surface-variant);
 }
 
-.wrestler-sql-id {
-	font-family: var(--font-body);
-	font-size: 12px;
+.group-header-created {
 	color: #6b7280;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.group-header-sep {
+	color: #9ca3af;
+}
+
+.group-header-badges {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+.multi-new-badge {
+	background-color: #0284c7;
+	color: #ffffff;
+	font-family: var(--font-headers);
+	font-size: 9px;
+	padding: 2px 6px;
+	border-radius: var(--rounded-sm);
+	text-transform: uppercase;
+	letter-spacing: 0.3px;
+	white-space: nowrap;
 }
 
 .submitted-status-badge {
 	background-color: #10b981;
 	color: #ffffff;
 	font-family: var(--font-headers);
-	font-size: 11px;
-	padding: 4px 10px;
+	font-size: 9px;
+	padding: 2px 6px;
 	border-radius: var(--rounded-sm);
 	text-transform: uppercase;
+	letter-spacing: 0.3px;
+	white-space: nowrap;
+}
+
+.new-pill,
+.pending-pill {
+	display: inline-block;
+	margin-left: 6px;
+	padding: 1px 5px;
+	border-radius: var(--rounded-sm);
+	font-family: var(--font-body);
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 1.3;
+	text-transform: uppercase;
+	vertical-align: middle;
+}
+
+.new-pill {
+	background-color: #e0f2fe;
+	color: #0369a1;
+	border: 1px solid #bae6fd;
+}
+
+.pending-pill {
+	background-color: #fef3c7;
+	color: #92400e;
+	border: 1px solid #fde68a;
 }
 
 /* Candidate Wrestlers Selection Matrix */
 .candidate-matrix-table {
 	width: 100%;
 	border-collapse: collapse;
-	margin-bottom: 16px;
+	margin-bottom: 5px;
 }
 
 .candidate-matrix-table th {
 	font-family: var(--font-headers);
-	font-size: 11px;
+	font-size: 10px;
 	color: var(--on-surface-variant);
 	text-transform: uppercase;
 	text-align: left;
-	padding: 8px 12px;
-	border-bottom: 1.5px solid var(--outline);
+	padding: 3px 6px;
+	border-bottom: 1px solid var(--outline);
+	white-space: nowrap;
 }
 
 .candidate-matrix-table td {
 	font-family: var(--font-body);
 	font-size: 12px;
 	color: var(--on-surface);
-	padding: 10px 12px;
+	padding: 3px 6px;
 	border-bottom: 1px solid var(--outline);
+	vertical-align: middle;
 }
 
-.candidate-matrix-table tr.selected-row {
+.candidate-matrix-table th.col-control,
+.candidate-matrix-table td.col-control {
+	width: 32px;
+	padding: 0;
+	text-align: center;
+}
+
+.cell-control-label {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	min-height: 26px;
+	cursor: pointer;
+	margin: 0;
+}
+
+.cell-control-label input[type="radio"],
+.cell-control-label input[type="checkbox"] {
+	margin: 0;
+	cursor: pointer;
+}
+
+.candidate-matrix-table th.col-num,
+.candidate-matrix-table td.col-num,
+.candidate-matrix-table th.col-date,
+.candidate-matrix-table td.col-date,
+.candidate-matrix-table th.col-id,
+.candidate-matrix-table td.col-id {
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.candidate-matrix-table th.col-num,
+.candidate-matrix-table td.col-num {
+	text-align: right;
+	width: 82px;
+}
+
+.candidate-matrix-table th.col-date,
+.candidate-matrix-table td.col-date {
+	width: 72px;
+}
+
+.candidate-matrix-table th.col-id,
+.candidate-matrix-table td.col-id {
+	width: 72px;
+	color: var(--on-surface-variant);
+}
+
+.metric-best {
+	font-weight: 700;
+	color: var(--primary);
+}
+
+.candidate-matrix-table tr.primary-selected-row {
 	background-color: #eff6ff;
+}
+
+.candidate-matrix-table tr.duplicate-selected-row {
+	background-color: #fef3c7;
 }
 
 .wrestler-link {
@@ -356,9 +510,9 @@
 
 .submit-actions-row {
 	display: flex;
-	justify-content: flex-end;
+	justify-content: flex-start;
 	align-items: center;
-	margin-top: 12px;
+	margin-top: 4px;
 }
 
 .button-submit-duplicate {
@@ -366,9 +520,9 @@
 	color: var(--on-primary);
 	border: none;
 	border-radius: var(--rounded-sm);
-	padding: 6px 16px;
+	padding: 4px 12px;
 	font-family: var(--font-headers);
-	font-size: 13px;
+	font-size: 12px;
 	text-transform: uppercase;
 	cursor: pointer;
 	transition: background-color 0.15s ease;
@@ -408,11 +562,24 @@
 	.mobile-only {
 		display: flex !important;
 		flex-direction: column;
-		gap: 12px;
+		gap: 4px;
 	}
 
 	.newwrestler-container {
 		padding: 16px 12px 60px 12px;
+	}
+
+	.newwrestler-container.compact-review {
+		padding: 8px 8px 60px 8px;
+	}
+
+	.review-page-header {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		margin-bottom: 8px;
+		padding-bottom: 6px;
 	}
 
 	.page-header {
@@ -422,77 +589,100 @@
 	}
 
 	.wrestler-duplicate-group-card {
-		padding: 14px;
+		padding: 8px;
 	}
 
-	.candidate-mobile-card {
-		background: var(--background);
-		border: 1px solid var(--outline);
-		border-radius: var(--rounded-md);
-		padding: 12px 14px;
+	.candidate-rows-list {
 		display: flex;
 		flex-direction: column;
+		gap: 4px;
+	}
+
+	.candidate-mobile-row {
+		background: var(--background);
+		border: 1px solid var(--outline);
+		border-radius: var(--rounded-sm);
+		padding: 5px 6px;
+		display: flex;
+		flex-direction: row;
+		align-items: center;
 		gap: 8px;
 		transition: background-color 0.15s ease, border-color 0.15s ease;
 	}
 
-	.candidate-mobile-card.selected-card {
+	.candidate-mobile-row.primary-selected-row {
 		background-color: #eff6ff;
 		border-color: #93c5fd;
 	}
 
-	.mobile-card-top {
-		display: flex;
-		justify-content: space-between;
-		align-items: flex-start;
-		padding-bottom: 8px;
-		border-bottom: 1px solid var(--outline-variant);
+	.candidate-mobile-row.duplicate-selected-row {
+		background-color: #fef3c7;
+		border-color: #fcd34d;
 	}
 
-	.mobile-selection-controls {
-		display: flex;
-		align-items: center;
-		gap: 16px;
-		padding-top: 4px;
-	}
-
-	.mobile-control-label {
+	.mobile-row-controls {
 		display: flex;
 		align-items: center;
 		gap: 6px;
+		flex-shrink: 0;
+	}
+
+	.mobile-control-pill {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 3px;
+		min-height: 32px;
+		padding: 2px 5px;
+		border-radius: var(--rounded-sm);
+		background: var(--surface);
+		border: 1px solid var(--outline-variant);
 		font-family: var(--font-body);
-		font-size: 13px;
-		font-weight: 600;
+		font-size: 11px;
+		font-weight: 700;
 		color: var(--on-surface);
 		cursor: pointer;
 		margin: 0;
 	}
 
-	.mobile-control-label input[type="radio"],
-	.mobile-control-label input[type="checkbox"] {
+	.mobile-control-pill input[type="radio"],
+	.mobile-control-pill input[type="checkbox"] {
+		margin: 0;
 		cursor: pointer;
-		width: 16px;
-		height: 16px;
+		width: 15px;
+		height: 15px;
 	}
 
-	.mobile-card-info {
+	.mobile-row-body {
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
+		min-width: 0;
+		flex: 1;
 	}
 
-	.mobile-card-meta {
+	.mobile-row-name {
+		font-size: 13px;
+		line-height: 1.25;
+		word-break: break-word;
+	}
+
+	.mobile-row-meta {
 		font-family: var(--font-body);
-		font-size: 12px;
+		font-size: 11px;
+		line-height: 1.25;
 		color: var(--on-surface-variant);
+		font-variant-numeric: tabular-nums;
 	}
 
 	.submit-actions-row {
 		justify-content: stretch;
+		margin-top: 6px;
 	}
 
 	.button-submit-duplicate {
 		width: 100%;
+		padding: 7px 12px;
 	}
 }
 

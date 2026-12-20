@@ -14,12 +14,14 @@ const NewWrestlerManagement = () => {
 	const [ isLoading, setIsLoading ] = useState(true);
 	const [ errorMessage, setErrorMessage ] = useState("");
 	
-	// Map of new wrestler sqlId -> primary wrestler record object
+	// Map of groupId -> primary wrestler record object
 	const [ primarySelections, setPrimarySelections ] = useState({});
-	// Map of new wrestler sqlId -> array of selected duplicate wrestler record objects
+	// Map of groupId -> array of selected duplicate wrestler record objects
 	const [ duplicateSelections, setDuplicateSelections ] = useState({});
-	// Set of sqlIds currently saving
-	const [ submittingSqlIds, setSubmittingSqlIds ] = useState(new Set());
+	// Set of groupIds currently saving
+	const [ submittingGroupIds, setSubmittingGroupIds ] = useState(new Set());
+
+	const getGroupId = (groupItem) => String(groupItem.groupId || groupItem.sqlId);
 
 	const fetchNewWrestlersData = async (currentTimespan) => {
 		setIsLoading(true);
@@ -32,17 +34,24 @@ const NewWrestlerManagement = () => {
 				setErrorMessage(responseData.error);
 			}
 			else {
+				const loadedGroups = responseData.newWrestlers || [];
 				setLoggedInUser(responseData.loggedInUser || null);
-				setNewWrestlers(responseData.newWrestlers || []);
+				setNewWrestlers(loadedGroups);
 				setExistingDuplicates(responseData.existingDuplicates || []);
 
-				// Initialize primary and duplicate selections as unselected
+				// Pre-select the recommended primary candidate for each group
 				const initialPrimaryMap = {};
 				const initialDuplicateMap = {};
 
-				(responseData.newWrestlers || []).forEach(wrestlerItem => {
-					initialPrimaryMap[wrestlerItem.sqlId] = null;
-					initialDuplicateMap[wrestlerItem.sqlId] = [];
+				loadedGroups.forEach(groupItem => {
+					const groupId = getGroupId(groupItem);
+					const groupCandidates = Array.isArray(groupItem.candidates) ? groupItem.candidates : [];
+					const recommendedPrimary = groupCandidates.find(candidate => candidate.sqlId === groupItem.recommendedPrimarySqlId)
+						|| groupCandidates[0]
+						|| null;
+
+					initialPrimaryMap[groupId] = recommendedPrimary;
+					initialDuplicateMap[groupId] = [];
 				});
 
 				setPrimarySelections(initialPrimaryMap);
@@ -61,26 +70,26 @@ const NewWrestlerManagement = () => {
 		fetchNewWrestlersData(timespanDays);
 	}, [ timespanDays ]);
 
-	const handlePrimaryChange = (groupSqlId, candidateRecord) => {
+	const handlePrimaryChange = (groupId, candidateRecord) => {
 		setPrimarySelections(previousState => ({
 			...previousState,
-			[groupSqlId]: candidateRecord
+			[groupId]: candidateRecord
 		}));
 
 		// If the chosen primary was previously checked as a duplicate, remove it from selected duplicates
 		setDuplicateSelections(previousState => {
-			const currentDuplicates = previousState[groupSqlId] || [];
+			const currentDuplicates = previousState[groupId] || [];
 			const filteredDuplicates = currentDuplicates.filter(item => item.sqlId !== candidateRecord.sqlId);
 			return {
 				...previousState,
-				[groupSqlId]: filteredDuplicates
+				[groupId]: filteredDuplicates
 			};
 		});
 	};
 
-	const handleDuplicateToggle = (groupSqlId, candidateRecord, isChecked) => {
+	const handleDuplicateToggle = (groupId, candidateRecord, isChecked) => {
 		setDuplicateSelections(previousState => {
-			const currentDuplicates = previousState[groupSqlId] || [];
+			const currentDuplicates = previousState[groupId] || [];
 			let updatedDuplicates = [];
 
 			if (isChecked) {
@@ -97,14 +106,14 @@ const NewWrestlerManagement = () => {
 
 			return {
 				...previousState,
-				[groupSqlId]: updatedDuplicates
+				[groupId]: updatedDuplicates
 			};
 		});
 	};
 
-	const handleSubmitDuplicateGroup = async (groupSqlId) => {
-		const targetPrimary = primarySelections[groupSqlId];
-		const targetDuplicates = duplicateSelections[groupSqlId] || [];
+	const handleSubmitDuplicateGroup = async (groupId) => {
+		const targetPrimary = primarySelections[groupId];
+		const targetDuplicates = duplicateSelections[groupId] || [];
 
 		if (!targetPrimary) {
 			alert("Please select a primary wrestler before submitting.");
@@ -116,21 +125,35 @@ const NewWrestlerManagement = () => {
 			return;
 		}
 
-		// Optimistic UI update: Immediately mark card as submitted / greyed out
-		setNewWrestlers(previousList => previousList.map(wrestlerItem => {
-			if (wrestlerItem.sqlId === groupSqlId) {
-				return { ...wrestlerItem, isSubmitted: true };
-			}
-			return wrestlerItem;
+		const cleanPrimary = {
+			id: targetPrimary.id,
+			sqlId: targetPrimary.sqlId,
+			lastTeam: targetPrimary.lastTeam || "",
+			name: targetPrimary.name
+		};
+
+		const cleanDuplicates = targetDuplicates.map(duplicate => ({
+			id: duplicate.id,
+			sqlId: duplicate.sqlId,
+			lastTeam: duplicate.lastTeam || "",
+			name: duplicate.name
 		}));
 
-		setSubmittingSqlIds(previousState => new Set(previousState).add(groupSqlId));
+		// Optimistic UI update: Immediately mark card as submitted / greyed out
+		setNewWrestlers(previousList => previousList.map(groupItem => {
+			if (getGroupId(groupItem) === groupId) {
+				return { ...groupItem, isSubmitted: true };
+			}
+			return groupItem;
+		}));
+
+		setSubmittingGroupIds(previousState => new Set(previousState).add(groupId));
 
 		try {
 			const savePayload = {
 				status: "pending",
-				primary: targetPrimary,
-				duplicates: targetDuplicates
+				primary: cleanPrimary,
+				duplicates: cleanDuplicates
 			};
 
 			const saveResponse = await fetch("/api/newwrestlersave", {
@@ -143,19 +166,19 @@ const NewWrestlerManagement = () => {
 
 			if (saveResultData.error) {
 				// Revert optimistic update on error
-				setNewWrestlers(previousList => previousList.map(wrestlerItem => {
-					if (wrestlerItem.sqlId === groupSqlId) {
-						return { ...wrestlerItem, isSubmitted: false };
+				setNewWrestlers(previousList => previousList.map(groupItem => {
+					if (getGroupId(groupItem) === groupId) {
+						return { ...groupItem, isSubmitted: false };
 					}
-					return wrestlerItem;
+					return groupItem;
 				}));
 				alert(`Failed to save duplicate group: ${ saveResultData.error }`);
 			}
 			else {
 				const newlySavedRecord = saveResultData.duplicate || {
 					id: saveResultData.id,
-					primary: targetPrimary,
-					duplicates: targetDuplicates
+					primary: cleanPrimary,
+					duplicates: cleanDuplicates
 				};
 
 				setExistingDuplicates(previousList => [ newlySavedRecord, ...previousList ]);
@@ -163,34 +186,48 @@ const NewWrestlerManagement = () => {
 		}
 		catch (error) {
 			// Revert optimistic update on exception
-			setNewWrestlers(previousList => previousList.map(wrestlerItem => {
-				if (wrestlerItem.sqlId === groupSqlId) {
-					return { ...wrestlerItem, isSubmitted: false };
+			setNewWrestlers(previousList => previousList.map(groupItem => {
+				if (getGroupId(groupItem) === groupId) {
+					return { ...groupItem, isSubmitted: false };
 				}
-				return wrestlerItem;
+				return groupItem;
 			}));
 			alert(`Error saving duplicate group: ${ error.message }`);
 		}
 		finally {
-			setSubmittingSqlIds(previousState => {
+			setSubmittingGroupIds(previousState => {
 				const nextState = new Set(previousState);
-				nextState.delete(groupSqlId);
+				nextState.delete(groupId);
 				return nextState;
 			});
 		}
 	};
 
-	const formatDateDisplay = (dateInput) => {
-		if (!dateInput) return "N/A";
+	const formatShortDate = (dateInput) => {
+		if (!dateInput) return "—";
 		const dateObject = new Date(dateInput);
-		if (isNaN(dateObject.getTime())) return "N/A";
-		return `${ String(dateObject.getMonth() + 1).padStart(2, "0") }/${ String(dateObject.getDate()).padStart(2, "0") }/${ dateObject.getFullYear() }`;
+		if (isNaN(dateObject.getTime())) return "—";
+		const month = String(dateObject.getMonth() + 1).padStart(2, "0");
+		const day = String(dateObject.getDate()).padStart(2, "0");
+		const shortYear = String(dateObject.getFullYear()).slice(-2);
+		return `${ month }/${ day }/${ shortYear }`;
+	};
+
+	const formatGlicko = (rating, deviation) => {
+		if (typeof rating !== "number" || isNaN(rating)) return "—";
+		const roundedRating = Math.round(rating);
+		if (typeof deviation === "number" && !isNaN(deviation)) {
+			return `${ roundedRating } ±${ Math.round(deviation) }`;
+		}
+		return String(roundedRating);
 	};
 
 	const isUserAuthorized = loggedInUser && loggedInUser.privileges && (
 		loggedInUser.privileges.some(privilegeItem => privilegeItem.token === "dataManage" || privilegeItem.name === "dataManage") ||
 		loggedInUser.privileges.includes("dataManage")
 	);
+
+	const submittedCount = newWrestlers.filter(groupItem => groupItem.isSubmitted).length;
 
 	return (
 		<div className="page">
@@ -207,10 +244,17 @@ const NewWrestlerManagement = () => {
 						<a>Unauthorized Access</a>
 					</div>
 				) : (
-					<div className="newwrestler-container">
-						{/* Page Header */}
-						<header>
-							<h1 className="page-title">New Wrestler</h1>
+					<div className="newwrestler-container compact-review">
+						{/* Compact Page Header */}
+						<header className="review-page-header">
+							<div className="review-header-title-group">
+								<h1 className="page-title">New Wrestler</h1>
+								{ newWrestlers.length > 0 && (
+									<span className="review-progress-summary">
+										{ newWrestlers.length } groups • { submittedCount } submitted
+									</span>
+								)}
+							</div>
 
 							<div className="timespan-selector-wrapper">
 								<label htmlFor="timespanSelect" className="timespan-selector-label">Timespan:</label>
@@ -229,7 +273,7 @@ const NewWrestlerManagement = () => {
 						</header>
 
 						{ errorMessage && (
-							<div className="no-records-message" style={{ color: "#dc2626", backgroundColor: "#fee2e2", border: "1px solid #fca5a5", borderRadius: "4px", marginBottom: "20px" }}>
+							<div className="no-records-message" style={{ color: "#dc2626", backgroundColor: "#fee2e2", border: "1px solid #fca5a5", borderRadius: "4px", marginBottom: "12px" }}>
 								{ errorMessage }
 							</div>
 						)}
@@ -239,66 +283,78 @@ const NewWrestlerManagement = () => {
 							<div className="no-records-message">No new wrestlers added in the selected timespan ({ timespanDays } days).</div>
 						) : (
 							<div className="new-wrestlers-list">
-								{ newWrestlers.map((wrestlerItem) => {
-									const groupSqlId = wrestlerItem.sqlId;
-									const isGroupSubmitted = wrestlerItem.isSubmitted;
-									const isSubmittingCurrentGroup = submittingSqlIds.has(groupSqlId);
+								{ newWrestlers.map((groupItem) => {
+									const groupId = getGroupId(groupItem);
+									const isGroupSubmitted = groupItem.isSubmitted;
+									const isSubmittingCurrentGroup = submittingGroupIds.has(groupId);
+									const allGroupCandidates = Array.isArray(groupItem.candidates) ? groupItem.candidates : [];
 
-									const mainWrestlerCandidate = {
-										id: wrestlerItem.id,
-										sqlId: wrestlerItem.sqlId,
-										lastTeam: wrestlerItem.lastTeam || "",
-										name: wrestlerItem.name,
-										isMainNewRecord: true
-									};
+									const selectedPrimary = primarySelections[groupId] || null;
+									const selectedDuplicates = duplicateSelections[groupId] || [];
 
-									const allGroupCandidates = [
-										mainWrestlerCandidate,
-										...(wrestlerItem.potentialDuplicates || []).map(candidateItem => ({
-											id: candidateItem.id,
-											sqlId: candidateItem.sqlId,
-											lastTeam: candidateItem.lastTeam || "",
-											name: candidateItem.name,
-											isMainNewRecord: false
-										}))
-									];
-
-									const selectedPrimary = primarySelections[groupSqlId] || null;
-									const selectedDuplicates = duplicateSelections[groupSqlId] || [];
-
-									const activePrimaryCandidate = selectedPrimary || mainWrestlerCandidate;
+									const activePrimaryCandidate = selectedPrimary || allGroupCandidates[0] || null;
 									const activePrimaryWrestlerName = activePrimaryCandidate?.name || "";
+
+									const maxEventCount = Math.max(0, ...allGroupCandidates.map(candidate => candidate.eventCount || 0));
+									const numericDeviations = allGroupCandidates
+										.map(candidate => candidate.deviation)
+										.filter(value => typeof value === "number" && !Number.isNaN(value));
+									const minDeviation = numericDeviations.length > 0 ? Math.min(...numericDeviations) : null;
+
+									const latestEventName = groupItem.lastEvent?.name || "";
+									const latestEventDate = groupItem.lastEvent?.date ? formatShortDate(groupItem.lastEvent.date) : "";
+									const submitDisabled = isGroupSubmitted || isSubmittingCurrentGroup || !selectedPrimary || selectedDuplicates.length === 0;
+									const submitLabel = isGroupSubmitted
+										? "Saved"
+										: isSubmittingCurrentGroup
+											? "Saving..."
+											: selectedDuplicates.length > 0
+												? `Submit (${ selectedDuplicates.length })`
+												: "Submit";
 
 									return (
 										<div
-											key={ groupSqlId }
+											key={ groupId }
 											className={`wrestler-duplicate-group-card ${ isGroupSubmitted ? "submitted-card" : "" }`}
 										>
-											{/* Card Header */}
+											{/* Single-line Card Header */}
 											<div className="group-card-header">
-												<div className="wrestler-title-info">
-													<span className="wrestler-main-name">{ wrestlerItem.name }</span>
-													<span className="wrestler-sub-team">{ wrestlerItem.lastTeam || "No Team Specified" }</span>
-													<span className="wrestler-sql-id">
-														SQL ID: { wrestlerItem.sqlId } • Created: { formatDateDisplay(wrestlerItem.created) }
-													</span>
+												<div className="group-header-meta">
+													<span className="group-header-team">{ groupItem.lastTeam || "No Team" }</span>
+													{ latestEventName && (
+														<>
+															<span className="group-header-sep">•</span>
+															<span className="group-header-event">
+																{ latestEventName }{ latestEventDate && latestEventDate !== "—" ? ` (${ latestEventDate })` : "" }
+															</span>
+														</>
+													)}
+													<span className="group-header-sep">•</span>
+													<span className="group-header-created">Added { formatShortDate(groupItem.created) }</span>
 												</div>
 
-												{ isGroupSubmitted && (
-													<span className="submitted-status-badge">Submitted / Saved</span>
-												)}
+												<div className="group-header-badges">
+													{ groupItem.newWrestlerCount > 1 && (
+														<span className="multi-new-badge">{ groupItem.newWrestlerCount } New</span>
+													)}
+													{ isGroupSubmitted && (
+														<span className="submitted-status-badge">Saved</span>
+													)}
+												</div>
 											</div>
 
 											{/* Desktop Candidate Table */}
 											<table className="candidate-matrix-table desktop-only">
 												<thead>
 													<tr>
-														<th style={{ width: "90px" }}>Primary</th>
-														<th style={{ width: "90px" }}>Duplicate</th>
-														<th>Wrestler Name</th>
-														<th>Last Team</th>
-														<th>SQL ID</th>
-														<th>Type</th>
+														<th className="col-control" title="Primary">P</th>
+														<th className="col-control" title="Duplicate">D</th>
+														<th>Wrestler</th>
+														<th>Team</th>
+														<th className="col-num">Events</th>
+														<th className="col-num">Glicko</th>
+														<th className="col-date">Created</th>
+														<th className="col-id">ID</th>
 													</tr>
 												</thead>
 												<tbody>
@@ -306,30 +362,42 @@ const NewWrestlerManagement = () => {
 														const isCurrentPrimary = Boolean(selectedPrimary && selectedPrimary.sqlId === wrestlerCandidate.sqlId);
 														const isCurrentDuplicate = Boolean(selectedDuplicates && selectedDuplicates.some(dup => dup.sqlId === wrestlerCandidate.sqlId));
 														const { candidateHighlightedName } = getNameDiffNodes(activePrimaryWrestlerName, wrestlerCandidate.name);
+														const eventCountValue = wrestlerCandidate.eventCount ?? 0;
+														const isBestEvents = maxEventCount > 0 && eventCountValue === maxEventCount;
+														const isBestDeviation = minDeviation !== null && wrestlerCandidate.deviation === minDeviation;
+														const rowClassName = isCurrentPrimary
+															? "primary-selected-row"
+															: isCurrentDuplicate
+																? "duplicate-selected-row"
+																: "";
 
 														return (
 															<tr
 																key={ wrestlerCandidate.sqlId }
-																className={ isCurrentPrimary || isCurrentDuplicate ? "selected-row" : "" }
+																className={ rowClassName }
 															>
-																<td style={{ textAlign: "center" }}>
-																	<input
-																		type="radio"
-																		name={`primary_radio_${ groupSqlId }`}
-																		checked={ isCurrentPrimary }
-																		disabled={ isGroupSubmitted }
-																		onChange={ () => handlePrimaryChange(groupSqlId, wrestlerCandidate) }
-																	/>
+																<td className="col-control">
+																	<label className="cell-control-label" title="Select as primary">
+																		<input
+																			type="radio"
+																			name={`primary_radio_${ groupId }`}
+																			checked={ isCurrentPrimary }
+																			disabled={ isGroupSubmitted }
+																			onChange={ () => handlePrimaryChange(groupId, wrestlerCandidate) }
+																		/>
+																	</label>
 																</td>
-																<td style={{ textAlign: "center" }}>
-																	<input
-																		type="checkbox"
-																		checked={ isCurrentDuplicate }
-																		disabled={ isGroupSubmitted || isCurrentPrimary }
-																		onChange={ (eventObject) => handleDuplicateToggle(groupSqlId, wrestlerCandidate, eventObject.target.checked) }
-																	/>
+																<td className="col-control">
+																	<label className="cell-control-label" title="Mark as duplicate">
+																		<input
+																			type="checkbox"
+																			checked={ isCurrentDuplicate }
+																			disabled={ isGroupSubmitted || isCurrentPrimary }
+																			onChange={ (eventObject) => handleDuplicateToggle(groupId, wrestlerCandidate, eventObject.target.checked) }
+																		/>
+																	</label>
 																</td>
-																<td>
+																<td className="col-name">
 																	<a
 																		href={`/portal/wrestlerreport.html?sqlid=${ wrestlerCandidate.sqlId }`}
 																		target="_blank"
@@ -338,36 +406,73 @@ const NewWrestlerManagement = () => {
 																	>
 																		{ candidateHighlightedName }
 																	</a>
-																</td>
-																<td>{ wrestlerCandidate.lastTeam || "-" }</td>
-																<td>{ wrestlerCandidate.sqlId }</td>
-																<td>
-																	{ wrestlerCandidate.isMainNewRecord ? (
-																		<span className="primary-badge" style={{ backgroundColor: "#0284c7" }}>New Wrestler</span>
-																	) : (
-																		<span className="duplicate-chip">Candidate</span>
+																	{ wrestlerCandidate.isNew && (
+																		<span className="new-pill">New</span>
+																	)}
+																	{ !isGroupSubmitted && wrestlerCandidate.isAlreadySaved && (
+																		<span className="pending-pill">Pending</span>
 																	)}
 																</td>
+																<td>{ wrestlerCandidate.lastTeam || "—" }</td>
+																<td className={`col-num ${ isBestEvents ? "metric-best" : "" }`}>
+																	{ eventCountValue }
+																</td>
+																<td className={`col-num ${ isBestDeviation ? "metric-best" : "" }`}>
+																	{ formatGlicko(wrestlerCandidate.rating, wrestlerCandidate.deviation) }
+																</td>
+																<td className="col-date">{ formatShortDate(wrestlerCandidate.created) }</td>
+																<td className="col-id">{ wrestlerCandidate.sqlId }</td>
 															</tr>
 														);
 													})}
 												</tbody>
 											</table>
 
-											{/* Mobile Candidate Cards */}
-											<div className="candidate-cards-list mobile-only">
+											{/* Mobile Compact Candidate Rows */}
+											<div className="candidate-rows-list mobile-only">
 												{ allGroupCandidates.map((wrestlerCandidate) => {
 													const isCurrentPrimary = Boolean(selectedPrimary && selectedPrimary.sqlId === wrestlerCandidate.sqlId);
 													const isCurrentDuplicate = Boolean(selectedDuplicates && selectedDuplicates.some(dup => dup.sqlId === wrestlerCandidate.sqlId));
 													const { candidateHighlightedName } = getNameDiffNodes(activePrimaryWrestlerName, wrestlerCandidate.name);
+													const eventCountValue = wrestlerCandidate.eventCount ?? 0;
+													const isBestEvents = maxEventCount > 0 && eventCountValue === maxEventCount;
+													const isBestDeviation = minDeviation !== null && wrestlerCandidate.deviation === minDeviation;
+													const rowClassName = isCurrentPrimary
+														? "primary-selected-row"
+														: isCurrentDuplicate
+															? "duplicate-selected-row"
+															: "";
 
 													return (
 														<div
 															key={ wrestlerCandidate.sqlId }
-															className={`candidate-mobile-card ${ isCurrentPrimary || isCurrentDuplicate ? "selected-card" : "" }`}
+															className={`candidate-mobile-row ${ rowClassName }`}
 														>
-															<div className="mobile-card-top">
-																<div className="mobile-card-info">
+															<div className="mobile-row-controls">
+																<label className="mobile-control-pill" title="Primary">
+																	<input
+																		type="radio"
+																		name={`primary_radio_mobile_${ groupId }`}
+																		checked={ isCurrentPrimary }
+																		disabled={ isGroupSubmitted }
+																		onChange={ () => handlePrimaryChange(groupId, wrestlerCandidate) }
+																	/>
+																	<span>P</span>
+																</label>
+
+																<label className="mobile-control-pill" title="Duplicate">
+																	<input
+																		type="checkbox"
+																		checked={ isCurrentDuplicate }
+																		disabled={ isGroupSubmitted || isCurrentPrimary }
+																		onChange={ (eventObject) => handleDuplicateToggle(groupId, wrestlerCandidate, eventObject.target.checked) }
+																	/>
+																	<span>D</span>
+																</label>
+															</div>
+
+															<div className="mobile-row-body">
+																<div className="mobile-row-name">
 																	<a
 																		href={`/portal/wrestlerreport.html?sqlid=${ wrestlerCandidate.sqlId }`}
 																		target="_blank"
@@ -376,55 +481,39 @@ const NewWrestlerManagement = () => {
 																	>
 																		{ candidateHighlightedName }
 																	</a>
-																	<div className="mobile-card-meta">
-																		<span>SQL ID: { wrestlerCandidate.sqlId }</span>
-																		{ wrestlerCandidate.lastTeam && <span> • Team: { wrestlerCandidate.lastTeam }</span> }
-																	</div>
+																	{ wrestlerCandidate.isNew && (
+																		<span className="new-pill">New</span>
+																	)}
+																	{ !isGroupSubmitted && wrestlerCandidate.isAlreadySaved && (
+																		<span className="pending-pill">Pending</span>
+																	)}
 																</div>
-
-																{ wrestlerCandidate.isMainNewRecord ? (
-																	<span className="primary-badge" style={{ backgroundColor: "#0284c7" }}>New Wrestler</span>
-																) : (
-																	<span className="duplicate-chip">Candidate</span>
-																)}
-															</div>
-
-															<div className="mobile-selection-controls">
-																<label className="mobile-control-label">
-																	<input
-																		type="radio"
-																		name={`primary_radio_mobile_${ groupSqlId }`}
-																		checked={ isCurrentPrimary }
-																		disabled={ isGroupSubmitted }
-																		onChange={ () => handlePrimaryChange(groupSqlId, wrestlerCandidate) }
-																	/>
-																	<span>Primary</span>
-																</label>
-
-																<label className="mobile-control-label">
-																	<input
-																		type="checkbox"
-																		checked={ isCurrentDuplicate }
-																		disabled={ isGroupSubmitted || isCurrentPrimary }
-																		onChange={ (eventObject) => handleDuplicateToggle(groupSqlId, wrestlerCandidate, eventObject.target.checked) }
-																	/>
-																	<span>Duplicate</span>
-																</label>
+																<div className="mobile-row-meta">
+																	<span>{ wrestlerCandidate.lastTeam || "No Team" }</span>
+																	<span> • </span>
+																	<span className={ isBestEvents ? "metric-best" : "" }>{ eventCountValue } ev</span>
+																	<span> • </span>
+																	<span className={ isBestDeviation ? "metric-best" : "" }>{ formatGlicko(wrestlerCandidate.rating, wrestlerCandidate.deviation) }</span>
+																	<span> • </span>
+																	<span>{ formatShortDate(wrestlerCandidate.created) }</span>
+																	<span> • </span>
+																	<span>#{ wrestlerCandidate.sqlId }</span>
+																</div>
 															</div>
 														</div>
 													);
 												})}
 											</div>
 
-											{/* Action Footer */}
+											{/* Action Footer (left-aligned below P/D columns on desktop) */}
 											<div className="submit-actions-row">
 												<button
 													type="button"
 													className="button-submit-duplicate"
-													disabled={ isGroupSubmitted || isSubmittingCurrentGroup }
-													onClick={ () => handleSubmitDuplicateGroup(groupSqlId) }
+													disabled={ submitDisabled }
+													onClick={ () => handleSubmitDuplicateGroup(groupId) }
 												>
-													{ isGroupSubmitted ? "Saved" : isSubmittingCurrentGroup ? "Submitting..." : "Submit Duplicates" }
+													{ submitLabel }
 												</button>
 											</div>
 										</div>
