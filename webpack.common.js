@@ -10,6 +10,7 @@ export default {
 		requests: "./client/portal/requests.jsx",
 		dual: "./client/portal/dual.jsx",
 		opponent: "./client/portal/opponent.jsx",
+		opponentmatch: "./client/portal/opponentmatch.jsx",
 		opponentLive: "./client/portal/opponentlive.jsx",
 		opponentreport: "./client/portal/opponentreport.jsx",
 		opponentplan: "./client/portal/opponentplan.jsx",
@@ -189,6 +190,16 @@ export default {
 				viewport: "width=device-width, initial-scale=1"
 			},
 			chunks: [ "opponent" ],
+			templateContent: "<html><body><div id='root'></div></body></html>"
+		}),
+		new HtmlWebpackPlugin({ 
+			filename: "./portal/opponentmatch.html",
+			title: "Fort Mill Wrestling - Match Up",
+			favicon: "./client/media/favicon.ico",
+			meta: {
+				viewport: "width=device-width, initial-scale=1"
+			},
+			chunks: [ "opponentmatch" ],
 			templateContent: "<html><body><div id='root'></div></body></html>"
 		}),
 		new HtmlWebpackPlugin({ 

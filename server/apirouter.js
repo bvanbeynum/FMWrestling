@@ -303,6 +303,29 @@ router.post("/api/opponentsavelineup", authAPI, async (request, response) => {
 	response.status(results.status).json(results.error ? { error: results.error } : results.data );
 });
 
+router.get("/api/opponentmatchload", authAPI, async (request, response) => {
+	const results = await api.opponentMatchLoad(request.serverPath);
+	response.status(results.status).json(results.error ? { error: results.error } : { loggedInUser: request.user, ...results.data });
+});
+
+router.get("/api/opponentmatchselect", authAPI, async (request, response) => {
+	const results = await api.opponentMatchSelect(request.query.opponent, request.serverPath);
+	response.status(results.status).json(results.error ? { error: results.error } : results.data);
+});
+
+router.post("/api/opponentmatchsavelineup", authAPI, async (request, response) => {
+	const results = await api.opponentMatchSaveLineup(
+		request.user,
+		request.body.saveid,
+		request.body.savename,
+		request.body.opponentid,
+		request.body.startingweightclass,
+		request.body.lineup,
+		request.serverPath
+	);
+	response.status(results.status).json(results.error ? { error: results.error } : results.data);
+});
+
 router.get("/api/opponentreportload", authAPI, async (request, response) => {
 	const results = await api.opponentReportLoad(request.serverPath);
 	response.status(results.status).json(results.error ? { error: results.error } : { loggedInUser: request.user, ...results.data });

@@ -1735,6 +1735,276 @@ const api = {
 		
 	},
 
+	opponentMatchLoad: async (serverPath) => {
+		const output = { data: {} };
+
+		const today = new Date();
+		const currentCalendarYear = today.getFullYear();
+		const seasonStartYear = today.getMonth() >= 8 ? currentCalendarYear : currentCalendarYear - 1;
+		const seasonStartDate = `${seasonStartYear}-09-01`;
+		const seasonEndDate = `${seasonStartYear + 1}-08-31`;
+
+		let rawWrestlers = [];
+		try {
+			const wrestlerResponse = await client.get(`${ serverPath }/data/wrestler?teamname=Fort%20Mill&state=SC`);
+			rawWrestlers = wrestlerResponse.body.wrestlers || [];
+		}
+		catch (error) {
+			output.status = 563;
+			output.error = error.message;
+			return output;
+		}
+
+		const team = rawWrestlers.map(wrestler => ({
+			id: wrestler.id,
+			sqlId: wrestler.sqlId,
+			name: wrestler.name,
+			grade: /(redshirt|college)/i.test(wrestler.grade) ? "College"
+				: /(7th|8th)/i.test(wrestler.grade) ? "Middle School"
+				: wrestler.grade,
+			rating: wrestler.rating,
+			deviation: wrestler.deviation,
+			schoolDivision: wrestler.schoolDivision,
+			lastEvent: wrestler.lastEvent,
+			lastWeightClass: wrestler.lastWeightClass
+		}));
+
+		let teamEvents = [];
+		if (team.length > 0) {
+			try {
+				const teamWrestlerIds = team.map(wrestler => wrestler.id);
+				const eventsResponse = await client.get(`${ serverPath }/data/wrestlerevent?startdate=${seasonStartDate}&enddate=${seasonEndDate}&wrestlerids=${ encodeURIComponent(JSON.stringify(teamWrestlerIds)) }`);
+				const rawEvents = eventsResponse.body.wrestlerEvents || [];
+				teamEvents = rawEvents.map(wrestlerEvent => ({
+					id: wrestlerEvent.id || wrestlerEvent._id,
+					wrestlerId: wrestlerEvent.wrestlerId,
+					name: wrestlerEvent.name,
+					date: wrestlerEvent.date,
+					division: wrestlerEvent.division,
+					divisionConvert: wrestlerEvent.divisionConvert,
+					weightClass: wrestlerEvent.weightClass,
+					matches: (wrestlerEvent.matches || []).map(matchRecord => ({
+						division: matchRecord.division,
+						divisionConvert: matchRecord.divisionConvert,
+						weightClass: matchRecord.weightClass,
+						isWinner: matchRecord.isWinner
+					}))
+				}));
+			}
+			catch (error) {
+				output.status = 564;
+				output.error = error.message;
+				return output;
+			}
+		}
+
+		let schools = [];
+		try {
+			const schoolResponse = await client.get(`${ serverPath }/data/school`);
+			schools = (schoolResponse.body.schools || [])
+				.filter(school => !/^fort mill$/gi.test(school.name))
+				.map(school => ({
+					id: school.id,
+					name: school.name,
+					classification: school.classification,
+					region: school.region
+				}));
+		}
+		catch (error) {
+			output.status = 565;
+			output.error = error.message;
+			return output;
+		}
+
+		output.data.schools = schools;
+		output.data.team = team;
+		output.data.teamEvents = teamEvents;
+		output.status = 200;
+		return output;
+	},
+
+	opponentMatchSelect: async (opponentId, serverPath) => {
+		const output = { data: {} };
+
+		if (!opponentId) {
+			output.status = 561;
+			output.error = "Opponent ID is required";
+			return output;
+		}
+
+		let opponentSchool = null;
+		try {
+			const schoolResponse = await client.get(`${ serverPath }/data/school?id=${ opponentId }`);
+			opponentSchool = (schoolResponse.body.schools || [])[0];
+			if (!opponentSchool) {
+				output.status = 562;
+				output.error = "School not found";
+				return output;
+			}
+		}
+		catch (error) {
+			output.status = 563;
+			output.error = error.message;
+			return output;
+		}
+
+		let rawWrestlers = [];
+		try {
+			const wrestlerResponse = await client.get(`${ serverPath }/data/wrestler?teamname=${ encodeURIComponent(opponentSchool.name) }&state=SC`);
+			rawWrestlers = wrestlerResponse.body.wrestlers || [];
+		}
+		catch (error) {
+			output.status = 564;
+			output.error = error.message;
+			return output;
+		}
+
+		const wrestlers = rawWrestlers.map(wrestler => ({
+			id: wrestler.id,
+			sqlId: wrestler.sqlId,
+			name: wrestler.name,
+			grade: /(redshirt|college)/i.test(wrestler.grade) ? "College"
+				: /(7th|8th)/i.test(wrestler.grade) ? "Middle School"
+				: wrestler.grade,
+			rating: wrestler.rating,
+			deviation: wrestler.deviation,
+			schoolDivision: wrestler.schoolDivision,
+			lastEvent: wrestler.lastEvent,
+			lastWeightClass: wrestler.lastWeightClass
+		}));
+
+		const today = new Date();
+		const currentCalendarYear = today.getFullYear();
+		const seasonStartYear = today.getMonth() >= 8 ? currentCalendarYear : currentCalendarYear - 1;
+		const seasonStartDate = `${seasonStartYear}-09-01`;
+		const seasonEndDate = `${seasonStartYear + 1}-08-31`;
+
+		let wrestlerEvents = [];
+		if (wrestlers.length > 0) {
+			try {
+				const opponentWrestlerIds = wrestlers.map(wrestler => wrestler.id);
+				const eventsResponse = await client.get(`${ serverPath }/data/wrestlerevent?startdate=${seasonStartDate}&enddate=${seasonEndDate}&wrestlerids=${ encodeURIComponent(JSON.stringify(opponentWrestlerIds)) }`);
+				const rawEvents = eventsResponse.body.wrestlerEvents || [];
+				wrestlerEvents = rawEvents.map(wrestlerEvent => ({
+					id: wrestlerEvent.id || wrestlerEvent._id,
+					wrestlerId: wrestlerEvent.wrestlerId,
+					name: wrestlerEvent.name,
+					date: wrestlerEvent.date,
+					division: wrestlerEvent.division,
+					divisionConvert: wrestlerEvent.divisionConvert,
+					weightClass: wrestlerEvent.weightClass,
+					matches: (wrestlerEvent.matches || []).map(matchRecord => ({
+						division: matchRecord.division,
+						divisionConvert: matchRecord.divisionConvert,
+						weightClass: matchRecord.weightClass,
+						isWinner: matchRecord.isWinner
+					}))
+				}));
+			}
+			catch (error) {
+				output.status = 565;
+				output.error = error.message;
+				return output;
+			}
+		}
+
+		output.data.school = opponentSchool;
+		output.data.wrestlers = wrestlers;
+		output.data.wrestlerEvents = wrestlerEvents;
+		output.status = 200;
+		return output;
+	},
+
+	opponentMatchSaveLineup: async (user, saveId, saveName, opponentId, startingWeightClass, lineup, serverPath) => {
+		const output = { data: {} };
+
+		let saveUser = null;
+		try {
+			const userResponse = await client.get(`${ serverPath }/data/user?id=${ user.id }`);
+			saveUser = userResponse.body.users[0];
+		}
+		catch (error) {
+			output.status = 561;
+			output.error = error.message;
+			return output;
+		}
+
+		try {
+			if (!saveUser.session) {
+				saveUser.session = {};
+			}
+			if (!saveUser.session.matchSave) {
+				saveUser.session.matchSave = [];
+			}
+
+			const formattedLineup = lineup
+				? lineup.map(lineupMatch => ({
+					weightClass: lineupMatch.weightClass,
+					isStaticTeam: lineupMatch.isStaticTeam,
+					teamWrestlerId: lineupMatch.teamWrestlerId,
+					teamScore: lineupMatch.teamScore,
+					isStaticOpponent: lineupMatch.isStaticOpponent,
+					opponentWrestlerId: lineupMatch.opponentWrestlerId,
+					opponentScore: lineupMatch.opponentScore
+				}))
+				: null;
+
+			if (!formattedLineup && saveUser.session.matchSave.some(savedMatch => savedMatch["_id"] == saveId)) {
+				saveUser.session.matchSave = saveUser.session.matchSave.filter(savedMatch => savedMatch["_id"] != saveId);
+			}
+			else if (saveUser.session.matchSave.some(savedMatch => savedMatch["_id"] == saveId)) {
+				saveUser.session.matchSave = saveUser.session.matchSave.map(savedMatch => {
+					if (savedMatch["_id"] == saveId) {
+						return {
+							_id: saveId,
+							name: saveName,
+							opponentId: opponentId,
+							startingWeightClass: startingWeightClass,
+							lineup: formattedLineup
+						};
+					}
+					return savedMatch;
+				});
+			}
+			else if (formattedLineup) {
+				saveUser.session.matchSave.push({
+					name: saveName,
+					opponentId: opponentId,
+					startingWeightClass: startingWeightClass,
+					lineup: formattedLineup
+				});
+			}
+		}
+		catch (error) {
+			output.status = 562;
+			output.error = error.message;
+			return output;
+		}
+
+		try {
+			await client.post(`${ serverPath }/data/user`).send({ user: saveUser });
+		}
+		catch (error) {
+			output.status = 563;
+			output.error = error.message;
+			return output;
+		}
+
+		try {
+			const updatedResponse = await client.get(`${ serverPath }/data/user?id=${ user.id }`);
+			const updatedUser = updatedResponse.body.users[0];
+
+			output.status = 200;
+			output.data.savedMatches = updatedUser.session.matchSave;
+			return output;
+		}
+		catch (error) {
+			output.status = 564;
+			output.error = error.message;
+			return output;
+		}
+	},
+
 	opponentReportLoad: async (serverPath) => {
 		const output = {
 			data: {}

@@ -139,7 +139,7 @@ const Nav = props => {
 				<span>Overview</span>
 			</li>
 
-			<li role="button" onClick={ () => window.location = "/portal/opponent.html" } className={`button sub ${ subExpanded === "opponent" ? "active" : "" }`} aria-label="Match Plan">
+			<li role="button" onClick={ () => window.location = "/portal/opponentmatch.html" } className={`button sub ${ subExpanded === "opponent" ? "active" : "" }`} aria-label="Match Plan">
 				<span>Match Plan</span>
 			</li>
 
