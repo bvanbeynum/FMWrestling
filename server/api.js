@@ -5747,17 +5747,20 @@ Instructions for response:
 				console.warn("Error checking Google status in weeklyEmailLoad:", googleStatusError.message);
 			}
 
-			// 3. Date Ranges for Selected Week & Upcoming Week
-			const todayStart = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate(), 0, 0, 0);
-			const todayEnd = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate(), 23, 59, 59);
-			const sixDaysBeforeStart = new Date(todayStart.getTime() - 6 * 24 * 60 * 60 * 1000);
-			const sevenDaysBeforeStart = new Date(todayStart.getTime() - 7 * 24 * 60 * 60 * 1000);
-			const sevenDaysAheadEnd = new Date(todayEnd.getTime() + 7 * 24 * 60 * 60 * 1000);
+			// 3. Date Ranges for Selected Week & Upcoming Week (UTC day boundaries to match midnight-UTC event dates)
+			const refYear = referenceDate.getFullYear();
+			const refMonth = referenceDate.getMonth();
+			const refDay = referenceDate.getDate();
+			const todayStart = new Date(Date.UTC(refYear, refMonth, refDay, 0, 0, 0, 0));
+			const todayEnd = new Date(Date.UTC(refYear, refMonth, refDay, 23, 59, 59, 999));
+			const sixDaysBeforeStart = new Date(Date.UTC(refYear, refMonth, refDay - 6, 0, 0, 0, 0));
+			const sevenDaysBeforeStart = new Date(Date.UTC(refYear, refMonth, refDay - 7, 0, 0, 0, 0));
+			const sevenDaysAheadEnd = new Date(Date.UTC(refYear, refMonth, refDay + 7, 23, 59, 59, 999));
 
 			const formatIsoDateOnly = (targetDate) => {
-				const yearVal = targetDate.getFullYear();
-				const monthVal = String(targetDate.getMonth() + 1).padStart(2, "0");
-				const dayVal = String(targetDate.getDate()).padStart(2, "0");
+				const yearVal = targetDate.getUTCFullYear();
+				const monthVal = String(targetDate.getUTCMonth() + 1).padStart(2, "0");
+				const dayVal = String(targetDate.getUTCDate()).padStart(2, "0");
 				return `${yearVal}-${monthVal}-${dayVal}`;
 			};
 
