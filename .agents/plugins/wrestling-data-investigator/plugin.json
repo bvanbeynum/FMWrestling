@@ -1,0 +1,5 @@
+{
+  "name": "wrestling-data-investigator",
+  "displayName": "Wrestling Data Investigator",
+  "description": "Read-only subagent for investigating wrestling data anomalies across MongoDB (fortmill), SQL Server (sqlwrestler-mcp), and server API/data code."
+}
