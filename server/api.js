@@ -3778,6 +3778,21 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 					region: school.region
 				}));
 
+			const inStateSchoolNames = new Set();
+			(schoolResponse.body.schools || []).forEach((school) => {
+				const candidateNames = [
+					school.name,
+					school.searchName,
+					...(Array.isArray(school.lookupNames) ? school.lookupNames : [])
+				];
+				candidateNames.forEach((rawName) => {
+					const normalizedName = String(rawName || "").trim().toLowerCase();
+					if (normalizedName) {
+						inStateSchoolNames.add(normalizedName);
+					}
+				});
+			});
+
 			const fetchedWrestlers = wrestlerResponse.body.wrestlers || [];
 
 			const eligibleWrestlers = fetchedWrestlers.filter((wrestlerItem) =>
@@ -3852,6 +3867,8 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 				let careerLosses = 0;
 				let seasonWins = 0;
 				let seasonLosses = 0;
+				let inStateWins = 0;
+				let inStateLosses = 0;
 				const stateQualifierYearsSet = new Set();
 				const statePlacementsByYear = {};
 				const tournamentPlacements = [];
@@ -3956,15 +3973,28 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 					const isCareerInSeasonWindow = eventMonth >= 10 || eventMonth < 2 || (eventMonth === 2 && eventDay <= 1);
 					if ((isVarsityEvent || isStateChampionship) && isCareerInSeasonWindow) {
 						eventMatches.forEach((matchItem) => {
+							const normalizedOpponentTeam = isInCurrentSeason
+								? String(matchItem.vsTeam || "").trim().toLowerCase()
+								: "";
+							const isInStateOpponent = Boolean(
+								normalizedOpponentTeam && inStateSchoolNames.has(normalizedOpponentTeam)
+							);
+
 							if (matchItem.isWinner) {
 								careerWins += 1;
 								if (isInCurrentSeason) {
 									seasonWins += 1;
+									if (isInStateOpponent) {
+										inStateWins += 1;
+									}
 								}
 							} else if (!/for/i.test(matchItem.winType || "")) {
 								careerLosses += 1;
 								if (isInCurrentSeason) {
 									seasonLosses += 1;
+									if (isInStateOpponent) {
+										inStateLosses += 1;
+									}
 								}
 							}
 						});
@@ -4016,6 +4046,8 @@ Return the matches as a JSON array, [{ "lookup": String, "matchId": String | nul
 					careerLosses,
 					seasonWins,
 					seasonLosses,
+					inStateWins,
+					inStateLosses,
 					statePlacements,
 					stateQualifierCount: stateQualifierYears.length,
 					stateQualifierYears,
