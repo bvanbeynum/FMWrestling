@@ -85,8 +85,94 @@ export const getSeasonStartYear = (seasonNameValue) => {
 	return currentTodayDate.getMonth() >= 8 ? currentTodayDate.getFullYear() : currentTodayDate.getFullYear() - 1;
 };
 
-export const computeDivisionConvert = (division, eventName = "") => {
+const HS_BOYS_DISTINCTIVE_WEIGHTS = new Set([106, 113, 126, 138, 144, 150, 157, 175, 215, 285]);
+const MS_DISTINCTIVE_WEIGHTS = new Set([102, 118, 139, 147, 180, 210, 240]);
+const GIRLS_HS_DISTINCTIVE_WEIGHTS = new Set([100, 105, 107, 114, 115, 130, 135, 140, 145, 152, 155, 170, 185, 235]);
+const GIRLS_HS_ALL_WEIGHTS = new Set([100, 105, 107, 110, 114, 115, 125, 130, 135, 140, 145, 152, 155, 170, 185, 235]);
+
+const isGirlsWeightLabel = (weightLabel) => {
+	const cleanedLabel = String(weightLabel || "").trim();
+	if (!cleanedLabel) return false;
+	return /(girls?|women|woman|\bladies\b|\blady\b)/i.test(cleanedLabel) || /\d+\s*g\b/i.test(cleanedLabel);
+};
+
+const extractLeadingWeight = (weightLabel) => {
+	const cleanedLabel = String(weightLabel || "").trim();
+	if (!cleanedLabel) return null;
+	if (/\b(hwt|hvwt|heavyweight)\b/i.test(cleanedLabel)) {
+		return 285;
+	}
+	const withoutAgeTokens = cleanedLabel.replace(/\b\d+\s*u\b/gi, " ");
+	const weightMatch = withoutAgeTokens.match(/\d{2,3}/);
+	if (!weightMatch) return null;
+	const parsedWeight = parseInt(weightMatch[0], 10);
+	return Number.isNaN(parsedWeight) ? null : parsedWeight;
+};
+
+const inferDivisionFromBlankSource = (eventName = "", weightClass = "", eventWeightClasses = null) => {
+	const eventText = String(eventName || "").trim();
+	const weightText = String(weightClass || "").trim();
+
+	// 1. Match weightClass text markers
+	if (isGirlsWeightLabel(weightText)) return "Girls";
+	if (/\bjv\b|junior\s+varsity|9th\s*grade/i.test(weightText)) return "JV";
+	if (/\b(ms|middle|6u|8u|10u|12u|14u)\b/i.test(weightText)) return "Middle School";
+
+	// 2. Event name markers
+	if (/\bjv\b|junior\s+varsity/i.test(eventText)) return "JV";
+	if (/(girls?|women|woman|\bladies\b|\blady\b)/i.test(eventText)) return "Girls";
+	if (/\b(ms|middle(\s+school)?|youth|kids?|jr\.?|junior|elementary|novice|beginner|aau|tnaau|ngwl|6u|8u|10u|12u|14u|k-\d+)\b/i.test(eventText)) {
+		return "Middle School";
+	}
+
+	// 3. Numeric weight-class check
+	const matchWeight = extractLeadingWeight(weightText);
+	if (matchWeight !== null && matchWeight < 100) {
+		return "Middle School";
+	}
+
+	if (Array.isArray(eventWeightClasses) && eventWeightClasses.length > 0) {
+		const nonGirlsWeights = new Set();
+		for (const labelItem of eventWeightClasses) {
+			if (isGirlsWeightLabel(labelItem)) continue;
+			const parsedLabelWeight = extractLeadingWeight(labelItem);
+			if (parsedLabelWeight !== null) {
+				nonGirlsWeights.add(parsedLabelWeight);
+			}
+		}
+		if (matchWeight !== null && !isGirlsWeightLabel(weightText)) {
+			nonGirlsWeights.add(matchWeight);
+		}
+
+		let lowWeightCount = 0;
+		let boysOverlap = 0;
+		let msOverlap = 0;
+		let girlsOverlap = 0;
+
+		for (const weightValue of nonGirlsWeights) {
+			if (weightValue < 100) lowWeightCount += 1;
+			if (HS_BOYS_DISTINCTIVE_WEIGHTS.has(weightValue)) boysOverlap += 1;
+			if (MS_DISTINCTIVE_WEIGHTS.has(weightValue)) msOverlap += 1;
+			if (GIRLS_HS_ALL_WEIGHTS.has(weightValue)) girlsOverlap += 1;
+		}
+
+		if (lowWeightCount >= 2 && boysOverlap < 4) return "Middle School";
+		if (msOverlap >= 3 && boysOverlap < 3) return "Middle School";
+		if (girlsOverlap >= 4 && boysOverlap < 2) return "Girls";
+	} else {
+		if (matchWeight !== null && MS_DISTINCTIVE_WEIGHTS.has(matchWeight)) return "Middle School";
+		if (matchWeight !== null && GIRLS_HS_DISTINCTIVE_WEIGHTS.has(matchWeight)) return "Girls";
+	}
+
+	// 4. Fallback
+	return "Varsity";
+};
+
+export const computeDivisionConvert = (division, eventName = "", weightClass = "", eventWeightClasses = null) => {
 	const divText = String(division || "");
+	if (!divText.trim()) {
+		return inferDivisionFromBlankSource(eventName, weightClass, eventWeightClasses);
+	}
 	const eventText = String(eventName || "");
 	return (
 		/^jv/i.test(divText) ? "JV" :
@@ -131,9 +217,25 @@ export const resolveEventDivision = (eventItem) => {
 		return eventLevelConverted;
 	}
 
+	const eventWeightClassesSet = new Set();
+	if (eventItem.weightClass) {
+		eventWeightClassesSet.add(String(eventItem.weightClass).trim());
+	}
 	for (const matchItem of eventMatches) {
-		if (matchItem && matchItem.division) {
-			const normalized = computeDivisionConvert(matchItem.division, eventItem.name);
+		if (matchItem && matchItem.weightClass) {
+			eventWeightClassesSet.add(String(matchItem.weightClass).trim());
+		}
+	}
+	const eventWeightClasses = eventWeightClassesSet.size > 0 ? [...eventWeightClassesSet] : null;
+
+	for (const matchItem of eventMatches) {
+		if (matchItem) {
+			const normalized = computeDivisionConvert(
+				matchItem.division,
+				eventItem.name,
+				matchItem.weightClass || eventItem.weightClass,
+				eventWeightClasses
+			);
 			if (RECOGNIZED_DIVISIONS.has(normalized)) {
 				return normalized;
 			}
@@ -141,7 +243,12 @@ export const resolveEventDivision = (eventItem) => {
 	}
 
 	if (eventItem.division || eventItem.name) {
-		const normalizedEvent = computeDivisionConvert(eventItem.division, eventItem.name);
+		const normalizedEvent = computeDivisionConvert(
+			eventItem.division,
+			eventItem.name,
+			eventItem.weightClass,
+			eventWeightClasses
+		);
 		if (RECOGNIZED_DIVISIONS.has(normalizedEvent)) {
 			return normalizedEvent;
 		}

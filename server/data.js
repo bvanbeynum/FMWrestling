@@ -10,6 +10,21 @@ const prepareEventMatches = (matches, eventName) => {
 	const searchTeamsSet = new Set();
 	const divisionCache = new Map();
 	const preparedMatches = new Array(matches.length);
+	const hasBlankDivision = matches.some(match => !String(match?.division || "").trim());
+	let eventWeightClasses = null;
+
+	if (hasBlankDivision) {
+		const weightClassesSet = new Set();
+		for (let matchIndex = 0; matchIndex < matches.length; matchIndex++) {
+			const weightLabel = String(matches[matchIndex]?.weightClass || "").trim();
+			if (weightLabel) {
+				weightClassesSet.add(weightLabel);
+			}
+		}
+		if (weightClassesSet.size > 0) {
+			eventWeightClasses = [...weightClassesSet];
+		}
+	}
 
 	for (let matchIndex = 0; matchIndex < matches.length; matchIndex++) {
 		const match = matches[matchIndex];
@@ -26,11 +41,12 @@ const prepareEventMatches = (matches, eventName) => {
 			}
 		}
 
-		const divisionKey = String(match?.division || "");
-		let divisionConvert = divisionCache.get(divisionKey);
+		const rawDivision = String(match?.division || "").trim();
+		const divisionCacheKey = rawDivision ? rawDivision : `blank|${String(match?.weightClass || "").trim()}`;
+		let divisionConvert = divisionCache.get(divisionCacheKey);
 		if (divisionConvert === undefined) {
-			divisionConvert = computeDivisionConvert(match?.division, eventName);
-			divisionCache.set(divisionKey, divisionConvert);
+			divisionConvert = computeDivisionConvert(match?.division, eventName, match?.weightClass, eventWeightClasses);
+			divisionCache.set(divisionCacheKey, divisionConvert);
 		}
 
 		preparedMatches[matchIndex] = {
@@ -2420,9 +2436,52 @@ const dataFunctionsObject = {
 		}
 
 		if (saveObject.matches) {
+			const hasBlankDivision = saveObject.matches.some(match => !String(match?.division || "").trim());
+			let eventWeightClasses = null;
+
+			if (hasBlankDivision) {
+				const weightClassesSet = new Set();
+				const parentWeightLabel = String(saveObject.weightClass || "").trim();
+				if (parentWeightLabel) {
+					weightClassesSet.add(parentWeightLabel);
+				}
+				saveObject.matches.forEach(match => {
+					const matchWeightLabel = String(match?.weightClass || "").trim();
+					if (matchWeightLabel) {
+						weightClassesSet.add(matchWeightLabel);
+					}
+				});
+
+				if (saveObject.sqlId !== undefined && saveObject.sqlId !== null) {
+					try {
+						const linkedEvent = await data.event.findOne({ sqlId: saveObject.sqlId }).select({ "matches.weightClass": 1 }).lean().exec();
+						if (linkedEvent && Array.isArray(linkedEvent.matches)) {
+							linkedEvent.matches.forEach(eventMatch => {
+								const eventWeightLabel = String(eventMatch?.weightClass || "").trim();
+								if (eventWeightLabel) {
+									weightClassesSet.add(eventWeightLabel);
+								}
+							});
+						}
+					}
+					catch (lookupError) {
+						// Proceed with available match weights if event lookup fails
+					}
+				}
+
+				if (weightClassesSet.size > 0) {
+					eventWeightClasses = [...weightClassesSet];
+				}
+			}
+
 			saveObject.matches = saveObject.matches.map(match => ({
 				...match,
-				divisionConvert: computeDivisionConvert(match.division, saveObject.name)
+				divisionConvert: computeDivisionConvert(
+					match.division,
+					saveObject.name,
+					match.weightClass || saveObject.weightClass,
+					eventWeightClasses
+				)
 			}));
 		}
 
@@ -2532,6 +2591,72 @@ const dataFunctionsObject = {
 			return output;
 		}
 
+		const weightsByEventSqlId = new Map();
+		const blankDivisionEventSqlIdsSet = new Set();
+
+		for (const wrestlerEvent of wrestlerEvents) {
+			if (!wrestlerEvent || typeof wrestlerEvent !== "object") continue;
+			const eventSqlId = wrestlerEvent.sqlId;
+			if (eventSqlId === undefined || eventSqlId === null) continue;
+			if (!Array.isArray(wrestlerEvent.matches)) continue;
+
+			const hasBlankDivision = wrestlerEvent.matches.some(match => !String(match?.division || "").trim());
+			if (!hasBlankDivision) continue;
+
+			blankDivisionEventSqlIdsSet.add(eventSqlId);
+		}
+
+		if (blankDivisionEventSqlIdsSet.size > 0) {
+			for (const wrestlerEvent of wrestlerEvents) {
+				if (!wrestlerEvent || typeof wrestlerEvent !== "object") continue;
+				const eventSqlId = wrestlerEvent.sqlId;
+				if (!blankDivisionEventSqlIdsSet.has(eventSqlId)) continue;
+
+				if (!weightsByEventSqlId.has(eventSqlId)) {
+					weightsByEventSqlId.set(eventSqlId, new Set());
+				}
+				const eventWeightsSet = weightsByEventSqlId.get(eventSqlId);
+				const parentWeightLabel = String(wrestlerEvent.weightClass || "").trim();
+				if (parentWeightLabel) {
+					eventWeightsSet.add(parentWeightLabel);
+				}
+				if (Array.isArray(wrestlerEvent.matches)) {
+					wrestlerEvent.matches.forEach(match => {
+						const matchWeightLabel = String(match?.weightClass || "").trim();
+						if (matchWeightLabel) {
+							eventWeightsSet.add(matchWeightLabel);
+						}
+					});
+				}
+			}
+
+			try {
+				const blankDivisionEventSqlIds = [...blankDivisionEventSqlIdsSet];
+				const linkedEvents = await data.event
+					.find({ sqlId: { $in: blankDivisionEventSqlIds } })
+					.select({ sqlId: 1, "matches.weightClass": 1 })
+					.lean()
+					.exec();
+
+				for (const linkedEvent of linkedEvents) {
+					if (!linkedEvent || !Array.isArray(linkedEvent.matches)) continue;
+					if (!weightsByEventSqlId.has(linkedEvent.sqlId)) {
+						weightsByEventSqlId.set(linkedEvent.sqlId, new Set());
+					}
+					const eventWeightsSet = weightsByEventSqlId.get(linkedEvent.sqlId);
+					linkedEvent.matches.forEach(eventMatch => {
+						const eventWeightLabel = String(eventMatch?.weightClass || "").trim();
+						if (eventWeightLabel) {
+							eventWeightsSet.add(eventWeightLabel);
+						}
+					});
+				}
+			}
+			catch (lookupError) {
+				// Proceed with batch weights if event lookup fails
+			}
+		}
+
 		const operations = [];
 
 		for (const wrestlerEvent of wrestlerEvents) {
@@ -2544,9 +2669,16 @@ const dataFunctionsObject = {
 			}
 
 			if (Array.isArray(updateFields.matches)) {
+				const eventWeightsSet = weightsByEventSqlId.get(updateFields.sqlId);
+				const eventWeightList = eventWeightsSet && eventWeightsSet.size > 0 ? [...eventWeightsSet] : null;
 				updateFields.matches = updateFields.matches.map(match => ({
 					...match,
-					divisionConvert: computeDivisionConvert(match.division, updateFields.name)
+					divisionConvert: computeDivisionConvert(
+						match.division,
+						updateFields.name,
+						match.weightClass || updateFields.weightClass,
+						eventWeightList
+					)
 				}));
 			}
 
